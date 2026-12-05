@@ -224,131 +224,26 @@
     }
   });
 
-  /* ================= BMS Session ================= */
-  var BMS_COOKIE = 'bms-session-id';
-
-  function getCookie(name) {
-    var m = document.cookie.match('(?:^|; )' + name.replace(/([.$?*|{}()\[\]\\\/\+^])/g, '\\$1') + '=([^;]*)');
-    return m ? decodeURIComponent(m[1]) : '';
-  }
-  function setCookie(name, val, days) {
-    var exp = new Date(Date.now() + (days || 7) * 864e5).toUTCString();
-    var secure = location.protocol === 'https:' ? '; Secure' : '';
-    document.cookie = name + '=' + encodeURIComponent(val) + '; expires=' + exp + '; path=/; SameSite=Lax' + secure;
-  }
+  /* ================= BMS Session: ปิดการใช้งานแล้ว (หลุดบ่อยเมื่อเปิดจาก dashboard) =================
+     เหลือไว้แค่ล้างร่องรอยเดิม: cookie bms-session-id และพารามิเตอร์ ?bms-session-id= ใน URL */
   function delCookie(name) { document.cookie = name + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'; }
-
-  /** ดึง session id จาก URL (?bms-session-id=... หรือ #...) */
-  function sidFromUrl() {
-    try {
-      var u = new URL(location.href);
-      return (u.searchParams.get('bms-session-id') || u.searchParams.get('bms_session_id') || '').trim();
-    } catch (e) { return ''; }
-  }
   function cleanUrl() {
     try {
       var u = new URL(location.href);
+      if (!u.searchParams.has('bms-session-id') && !u.searchParams.has('bms_session_id')) return;
       u.searchParams.delete('bms-session-id');
       u.searchParams.delete('bms_session_id');
       history.replaceState(null, '', u.pathname + (u.search || '') + u.hash);
     } catch (e) {}
   }
-
-  /** เข้าสู่ระบบด้วย BMS session id */
-  async function bmsLogin(sid, opts) {
-    opts = opts || {};
-    var r = await API.call('auth.bms', { sessionId: sid });
-    API.setSession(r.session, r.user);
-    setCookie(BMS_COOKIE, sid, 7);
-    return r;
-  }
-
-  // ปุ่มเชื่อมด้วยมือ
-  $('#btnBms').addEventListener('click', async function () {
-    var sid = $('#bmsSid').value.trim();
-    var errBox = $('#bmsErr');
-    errBox.className = 'result-box err';
-    if (!sid) {
-      errBox.className = 'result-box err show';
-      errBox.textContent = 'กรุณาวาง BMS Session ID';
-      return;
-    }
-    UI.busy(this, true, 'กำลังเชื่อม…');
-    try {
-      var r = await bmsLogin(sid);
-      UI.toast('เข้าสู่ระบบด้วย BMS สำเร็จ', r.user.name, 'ok', 1500);
-      setTimeout(function () { location.href = '/app'; }, 350);
-    } catch (e) {
-      errBox.className = 'result-box err show';
-      errBox.innerHTML = '⛔ ' + UI.esc(e.message);
-      UI.busy(this, false);
-    }
-  });
-  $('#bmsSid').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('#btnBms').click(); });
-
-  /** เข้าระบบอัตโนมัติเมื่อมี session จาก URL/cookie */
-  async function tryAutoBms(sid, fromUrl) {
-    $('#viewLogin').classList.add('hidden');
-    $('#viewSetup').classList.add('hidden');
-    var v = $('#viewBmsAuto');
-    v.classList.remove('hidden');
-    v.classList.add('fade');
-    try {
-      var r = await bmsLogin(sid);
-      if (fromUrl) cleanUrl();
-      $('#bmsAutoMsg').textContent = 'ยินดีต้อนรับ ' + (r.user.name || '');
-      setTimeout(function () { location.href = '/app'; }, 400);
-    } catch (e) {
-      delCookie(BMS_COOKIE);
-      $('#bmsAutoSpin').classList.add('hidden');
-      $('#bmsAutoMsg').textContent = 'เข้าสู่ระบบด้วย BMS ไม่สำเร็จ';
-      var err = $('#bmsAutoErr');
-      err.className = 'result-box err show';
-      err.innerHTML = '⛔ ' + UI.esc(e.message);
-      var back = $('#btnBmsRetryLogin');
-      back.classList.remove('hidden');
-      back.addEventListener('click', function () {
-        v.classList.add('hidden');
-        if (API.boot.setup) showSetup(); else showLogin();
-      });
-    }
-  }
-
-  /** เข้าระบบอัตโนมัติจาก BMS session ที่ server จำไว้ (ไม่ต้อง login) */
-  async function tryAutoResume() {
-    $('#viewLogin').classList.add('hidden');
-    $('#viewSetup').classList.add('hidden');
-    var v = $('#viewBmsAuto');
-    v.classList.remove('hidden');
-    v.classList.add('fade');
-    try {
-      var r = await API.call('auth.bmsresume', {});
-      API.setSession(r.session, r.user);
-      $('#bmsAutoMsg').textContent = 'ยินดีต้อนรับ ' + (r.user.name || '');
-      setTimeout(function () { location.href = '/app'; }, 400);
-    } catch (e) {
-      // BMS session ที่จำไว้หมดอายุ → กลับไปหน้า login ปกติ
-      API.boot.bmsSaved = false;
-      v.classList.add('hidden');
-      if (API.boot.setup) showSetup(); else { showLogin(); }
-      UI.toast('BMS session หมดอายุ', 'กรุณาเข้าสู่ระบบใหม่', 'warn', 5000);
-    }
-  }
+  delCookie('bms-session-id');
+  cleanUrl();
 
   /* ---------------- เริ่มต้น ---------------- */
-  var urlSid = sidFromUrl();
-  var cookieSid = getCookie(BMS_COOKIE);
-
-  if (urlSid) {
-    tryAutoBms(urlSid, true);                 // มากับลิงก์ ?bms-session-id=
-  } else if (API.boot.bmsSaved) {
-    tryAutoResume();                          // server จำ BMS session ไว้ → เข้าเลย
-  } else if (cookieSid) {
-    tryAutoBms(cookieSid, false);             // มี cookie เดิม
-  } else if (API.session()) {
+  if (API.session()) {
     location.href = '/app';                   // มี session อยู่แล้ว
   } else if (API.boot.setup) {
-    UI.toast('ยังไม่ได้ตั้งค่าระบบ', 'ตั้งค่าฐานข้อมูล หรือเข้าสู่ระบบด้วย BMS Session', 'warn', 6000);
+    UI.toast('ยังไม่ได้ตั้งค่าระบบ', 'กรุณาตั้งค่าการเชื่อมต่อฐานข้อมูลก่อนเข้าใช้งาน', 'warn', 6000);
     showSetup();
   } else {
     refreshStatus();

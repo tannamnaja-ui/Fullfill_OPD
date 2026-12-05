@@ -120,8 +120,6 @@
   async function logout() {
     try { await API.call('auth.logout', {}); } catch (e) {}
     API.setSession(null);
-    // ล้าง cookie ของ BMS session ด้วย เพื่อไม่ให้เข้าอัตโนมัติซ้ำ
-    document.cookie = 'bms-session-id=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
     location.href = '/';
   }
 

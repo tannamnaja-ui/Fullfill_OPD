@@ -183,17 +183,6 @@
         <button class="btn btn-primary btn-block btn-lg mt-14" type="submit" id="btnLogin">➜ เข้าสู่ระบบ</button>
       </form>
 
-      <div class="divider">หรือเข้าสู่ระบบด้วย BMS Session</div>
-
-      <div id="bmsBox">
-        <div class="input-group">
-          <input class="input" type="text" id="bmsSid" placeholder="วาง BMS Session ID ที่นี่" autocomplete="off">
-          <button class="btn btn-mint" type="button" id="btnBms">🔗 เชื่อม</button>
-        </div>
-        <div class="hint">ถ้าเปิดจากลิงก์ที่มี <b>?bms-session-id=…</b> ระบบจะเข้าให้อัตโนมัติ โดยไม่ต้องกรอกรหัสผ่าน</div>
-        <div id="bmsErr" class="result-box err"></div>
-      </div>
-
       <div class="divider">หรือ</div>
       <button class="btn btn-soft btn-block" type="button" id="btnOpenSetup">⚙️ ตั้งค่าการเชื่อมต่อ</button>
       <div class="foot-note">
@@ -201,20 +190,6 @@
       </div>
     </div>
    </main>
-  </div>
-
-  <!-- ============ หน้าเข้าระบบอัตโนมัติด้วย BMS ============ -->
-  <div class="panel panel-login hidden" id="viewBmsAuto">
-    <div class="brand">
-      <div class="logo">🔗</div>
-      <h1>กำลังเข้าสู่ระบบ<br>ด้วย BMS Session</h1>
-      <p id="bmsAutoMsg">กำลังตรวจสอบสิทธิ์การเข้าใช้งาน…</p>
-    </div>
-    <div class="panel-body" style="text-align:center;padding-bottom:32px">
-      <div id="bmsAutoSpin"><span class="spin dark" style="width:34px;height:34px;border-width:4px"></span></div>
-      <div id="bmsAutoErr" class="result-box err mt-14" style="text-align:left"></div>
-      <button class="btn btn-soft btn-block mt-14 hidden" type="button" id="btnBmsRetryLogin">← ไปหน้าเข้าสู่ระบบปกติ</button>
-    </div>
   </div>
 
   <!-- ============ หน้าตั้งค่าการเชื่อมต่อ ============ -->

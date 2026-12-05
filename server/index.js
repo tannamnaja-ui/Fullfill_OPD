@@ -114,7 +114,7 @@ function renderPage(file, res) {
     k: cfg.token || ('SETUP-' + APP_SECRET.slice(0, 16)),
     setup: !cfg.token,
     hosp: cfg.hospCode || '',
-    bmsSaved: !!cfg.bmsSession,   // มี BMS session ที่จำไว้ → เข้าอัตโนมัติได้เลย
+    bmsSaved: false,              // ปิดการเข้าระบบด้วย BMS Session แล้ว
     ep: '/q/'
   };
   let html = fs.readFileSync(path.join(PUBLIC_DIR, file), 'utf8');
@@ -175,12 +175,9 @@ app.post('/q/:rid', async (req, res) => {
   let apiToken = cfg.token;
 
   if (firstRun) {
-    // ยังไม่ตั้งค่า DB/token: ใช้กุญแจเริ่มต้น อนุญาตหน้าตั้งค่า + เข้าระบบด้วย BMS session
-    // (endpoint หลัง login ยังต้องมี BMS session ที่ถูกต้องเสมอ — ตรวจด้านล่าง)
+    // ยังไม่ตั้งค่า DB/token: ใช้กุญแจเริ่มต้น อนุญาตเฉพาะหน้าตั้งค่า
     apiToken = 'SETUP-' + APP_SECRET.slice(0, 16);
-    const bmsFlow = name === 'auth.bms' || name === 'auth.bmsresume' || name === 'auth.me' || name === 'auth.logout' ||
-                    name.startsWith('data.') || name.startsWith('save.') || name.startsWith('diag.');
-    if (!name.startsWith('settings.') && !bmsFlow) {
+    if (!name.startsWith('settings.')) {
       return fail(res, 401, 'ยังไม่ได้ตั้งค่าการเชื่อมต่อและ token');
     }
   } else {
@@ -202,6 +199,8 @@ app.post('/q/:rid', async (req, res) => {
   if (!OPEN_ENDPOINTS.has(name)) {
     session = secure.verifySession(payload._s || req.cookies.ffs || '', APP_SECRET);
     if (!session) return fail(res, 401, 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่');
+    // ปิดการเข้าระบบด้วย BMS Session แล้ว — session เดิมที่เป็นโหมด BMS ต้อง login ใหม่ด้วย username/password
+    if (session.mode === 'bms' && name !== 'auth.logout') return fail(res, 401, 'ยกเลิกการเข้าระบบด้วย BMS Session แล้ว กรุณาเข้าสู่ระบบด้วยชื่อผู้ใช้และรหัสผ่าน');
   }
 
   const reply = (obj) => res.type('text/plain').send(secure.seal(obj, apiToken));
@@ -286,32 +285,11 @@ async function handle(name, p, session, req, res) {
       return { session: token, user: r.user };
     }
 
-    /* ---- เข้าสู่ระบบด้วย BMS Session (ไม่ต้องใช้ username/password) ---- */
-    case 'auth.bms': {
-      const sid = String(p.sessionId || '').trim();
-      if (!sid) { const e = new Error('ไม่ได้ระบุ BMS Session ID'); e.status = 400; throw e; }
-      const r = await bms.retrieveSession(sid);
-      if (!r.ok) { const e = new Error(r.error); e.status = r.expired ? 440 : 401; throw e; }
-      cacheBms(sid, r.api, r.user);
-      cfgStore.setBmsSession(sid);   // จำ BMS session ไว้ → ครั้งต่อไปเข้าได้เลยไม่ต้อง login
-      const token = secure.signSession({ u: r.user.username, n: r.user.name, id: r.user.officerId, mode: 'bms', bms: sid }, APP_SECRET, 8 * 3600);
-      res.cookie('ffs', token, { httpOnly: true, sameSite: 'lax', maxAge: 8 * 3600 * 1000 });
-      return { session: token, user: r.user, mode: 'bms' };
-    }
-
-    /* ---- เข้าระบบอัตโนมัติจาก BMS session ที่จำไว้ (ไม่ต้อง login) ---- */
+    /* ---- BMS Session: ปิดการใช้งานแล้ว (หลุดบ่อยเมื่อเปิดจาก dashboard) ---- */
+    case 'auth.bms':
     case 'auth.bmsresume': {
-      const sid = cfgStore.getBmsSession();
-      if (!sid) { const e = new Error('ยังไม่มี BMS session ที่จำไว้'); e.status = 401; throw e; }
-      const r = await bms.retrieveSession(sid);
-      if (!r.ok) {
-        cfgStore.setBmsSession('');   // session หมดอายุ → ล้างทิ้ง
-        const e = new Error(r.error); e.status = r.expired ? 440 : 401; throw e;
-      }
-      cacheBms(sid, r.api, r.user);
-      const token = secure.signSession({ u: r.user.username, n: r.user.name, id: r.user.officerId, mode: 'bms', bms: sid }, APP_SECRET, 8 * 3600);
-      res.cookie('ffs', token, { httpOnly: true, sameSite: 'lax', maxAge: 8 * 3600 * 1000 });
-      return { session: token, user: r.user, mode: 'bms' };
+      cfgStore.setBmsSession('');
+      const e = new Error('ยกเลิกการเข้าระบบด้วย BMS Session แล้ว กรุณาเข้าสู่ระบบด้วยชื่อผู้ใช้และรหัสผ่าน'); e.status = 410; throw e;
     }
 
     case 'auth.me':
@@ -795,6 +773,9 @@ app.get('/health', (req, res) => {
 });
 
 app.use((req, res) => fail(res, 404, 'ไม่พบปลายทางที่ร้องขอ'));
+
+// ล้าง BMS session ที่เคยจำไว้ (ปิดการเข้าระบบด้วย BMS แล้ว)
+try { if (cfgStore.getBmsSession()) cfgStore.setBmsSession(''); } catch (e) { }
 
 app.listen(PORT, () => {
   const c = cfgStore.load();
