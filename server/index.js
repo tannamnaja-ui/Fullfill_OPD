@@ -22,6 +22,14 @@ const dental = require('./lib/dental');
 const physio = require('./lib/physio');
 const anc = require('./lib/anc');
 const ipd = require('./lib/ipd');
+const gcheck = require('./lib/gcheck');
+/** หน้า "ตรวจสอบ + ลงข้อมูลในช่อง" แบบทั่วไป (ใช้ตัวแสดงผลกลางฝั่งหน้าเว็บ) */
+const GMODS = { er: require('./lib/er'), chronic: require('./lib/chronic'), refer: require('./lib/refer') };
+function gmod(name) {
+  const m = GMODS[String(name || '')];
+  if (!m) { const e = new Error('ไม่รู้จักหน้านี้'); e.status = 400; throw e; }
+  return m;
+}
 const emr = require('./lib/emr');
 const audit = require('./lib/audit');
 const bms = require('./lib/bms');
@@ -44,7 +52,8 @@ const ENDPOINTS = [
   'data.anccheck', 'save.ancfield',
   'data.ipdcheck', 'data.ipddetail', 'save.ipdfield', 'data.icd9',
   'ipd.diagadd', 'ipd.diagupdate', 'ipd.diagdelete', 'ipd.procadd', 'ipd.procupdate', 'ipd.procdelete',
-  'save.visit'
+  'save.visit',
+  'data.gcheck', 'save.gfield', 'gcheck.action'
 ];
 const ROUTE_MAP = {};      // ชื่อ -> รหัส
 const ROUTE_REV = {};      // รหัส -> ชื่อ
@@ -422,6 +431,55 @@ async function handle(name, p, session, req, res) {
     }
 
     /* ---- งานกายภาพบำบัด (ovst_rehab / ovst_rehab_detail) ---- */
+    /* ---- หน้าตรวจสอบแบบทั่วไป: ER (ACCIDENT) / คลินิกโรคเรื้อรัง (CHRONICFU/LABFU) / Refer ---- */
+    case 'data.gcheck': {
+      const cfg = await contextFor(session);
+      const m = gmod(p.mod);
+      const mode = m.modes ? (m.modes.some((x) => x.key === p.mode) ? String(p.mode) : m.modes[0].key) : '';
+      const q = { from: dateOr(p.from), to: dateOr(p.to || p.from), dep: p.dep ? String(p.dep) : '', mode };
+      const fields = m.fieldsOf ? m.fieldsOf(mode) : m.FIELDS;
+      const [all, lookups] = await Promise.all([m.list(cfg, q), gcheck.loadLookups(cfg, m.LOOKUPS || {})]);
+      const summary = gcheck.summarize(all, fields);
+      const rows = gcheck.filterRows(all, p);
+      return {
+        mod: m.id, title: m.title, note: m.note || '', mode, modes: m.modes || null, from: q.from, to: q.to,
+        fields: gcheck.meta(fields), info: m.infoOf ? m.infoOf(mode) : m.INFO, lookups, summary,
+        grandTotal: all.length, total: rows.length, rows: rows.slice(0, 3000)
+      };
+    }
+
+    case 'save.gfield': {
+      const cfg = await contextFor(session);
+      const m = gmod(p.mod);
+      const r = await m.save(cfg, String(p.field || ''), p.ctx || {}, p.value, { mode: p.mode });
+      if (p.ctx && p.ctx.vn) await opd.stampAppStaff(cfg, String(p.ctx.vn), session.u);   // ประทับผู้บันทึกเพิ่มเติม
+      const row = await m.getRow(cfg, String(p.key || ''));
+      audit.write({
+        vn: String((p.ctx && p.ctx.vn) || ''), hn: row ? row.hn || '' : '', vstdate: row ? row.vstdate || row.refer_date || '' : '',
+        main_dep: '', dep_name: '', patient: row ? row.ptname || '' : '',
+        user: session.u, userName: session.n, fields: [m.id + ':' + String(p.field || '')]
+      });
+      return { saved: true, value: r.value, row };
+    }
+
+    case 'gcheck.action': {
+      const cfg = await contextFor(session);
+      const m = gmod(p.mod);
+      if (!m.action) { const e = new Error('หน้านี้ไม่มีคำสั่งนี้'); e.status = 400; throw e; }
+      const act = String(p.action || '');
+      const r = await m.action(cfg, act, p.ctx || {}, session.u);
+      const row = p.key ? await m.getRow(cfg, String(p.key)) : null;
+      if (!/list$/.test(act)) {   // คำสั่งอ่านอย่างเดียว (…list) ไม่ต้องลง audit
+        audit.write({
+          vn: String((p.ctx && p.ctx.vn) || ''), hn: row ? row.hn || '' : '', vstdate: row ? row.vstdate || '' : '',
+          main_dep: '', dep_name: '', patient: row ? row.ptname || '' : '',
+          user: session.u, userName: session.n,
+          fields: [m.id + ':' + act + (r && r.visits ? ' (' + r.visits + ' visit)' : '')]
+        });
+      }
+      return Object.assign({ done: true, row }, r);
+    }
+
     case 'data.physiocheck': {
       const cfg = await contextFor(session);
       const from = dateOr(p.from), to = dateOr(p.to || p.from);

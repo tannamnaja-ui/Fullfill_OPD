@@ -141,6 +141,7 @@
     background: #fff; color: var(--violet-700); font-weight: 700; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
   .cntbtn:hover { background: var(--violet-50); }
   td.rored .cntbtn { border-color: #e11d2e; color: #b00d1c; }
+  tr.saved-row > td { background: #e9fbf1 !important; transition: background .4s; }
   /* ชื่อ Pdx: บรรทัดเดียว เลื่อนดูได้ ไม่ขยายช่อง */
   .pdxname { font-size: 10.5px; color: var(--ink-mute); margin-top: 3px; line-height: 1.3; width: 150px; max-width: 150px;
     white-space: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; padding-bottom: 2px; }
@@ -242,6 +243,15 @@
       <button class="nav-item" data-page="ipd">
         <span class="ic">🛏️</span><span>ผู้ป่วยใน</span>
       </button>
+      <button class="nav-item" data-page="er">
+        <span class="ic">🚑</span><span>ห้องฉุกเฉิน (ACCIDENT)</span>
+      </button>
+      <button class="nav-item" data-page="chronic">
+        <span class="ic">💉</span><span>คลินิกโรคเรื้อรัง</span>
+      </button>
+      <button class="nav-item" data-page="refer">
+        <span class="ic">🚐</span><span>งานส่งต่อ (Refer)</span>
+      </button>
     </nav>
 
     <div class="side-user">
@@ -317,6 +327,10 @@
       <section id="pageAnc" class="hidden"></section>
       <!-- หน้าผู้ป่วยใน -->
       <section id="pageIpd" class="hidden"></section>
+      <!-- หน้าห้องฉุกเฉิน (ACCIDENT) / คลินิกโรคเรื้อรัง / งานส่งต่อ -->
+      <section id="pageEr" class="hidden"></section>
+      <section id="pageChronic" class="hidden"></section>
+      <section id="pageRefer" class="hidden"></section>
     </div>
   </div>
 </div>

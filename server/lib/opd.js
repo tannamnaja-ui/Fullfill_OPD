@@ -203,7 +203,16 @@ async function searchIcd10(cfg, term) {
   try {
     const rows = await db.query(cfg,
       'SELECT code, name FROM icd101 WHERE code LIKE ? OR name LIKE ? ORDER BY code LIMIT 40', [q, q]);
-    return rows.map((r) => ({ code: r.code, name: r.name }));
+    const out = rows.map((r) => ({ code: r.code, name: r.name }));
+    // พิมพ์ขึ้นต้นด้วยตัวเลข → ค้นหัตถการ ICD9 (icd9cm1) ด้วย (ovstdiag เก็บ ICD9 ในคอลัมน์เดียวกัน)
+    if (/^\d/.test(String(term || '').trim())) {
+      try {
+        const p9 = await db.query(cfg, 'SELECT code, name FROM icd9cm1 WHERE code LIKE ? ORDER BY code LIMIT 40',
+          [String(term).trim().replace(/\./g, '') + '%']);
+        p9.forEach((r) => out.push({ code: r.code, name: '[ICD9] ' + (r.name || '') }));
+      } catch (e9) { /* ไม่มีตาราง icd9cm1 */ }
+    }
+    return out;
   } catch (e) { return []; }
 }
 
@@ -221,9 +230,10 @@ async function diagsFull(cfg, vn) {
   // แบบเต็ม: ชื่อโรค + ชื่อแพทย์
   try {
     const rows = await db.query(cfg,
-      "SELECT d.icd10, d.diagtype, COALESCE(i.name,'') AS name, d.doctor, COALESCE(dc.name,'') AS doctor_name " +
+      "SELECT d.icd10, d.diagtype, COALESCE(i.name, p9.name, '') AS name, d.doctor, COALESCE(dc.name,'') AS doctor_name " +
       'FROM ovstdiag d ' +
       'LEFT JOIN icd101 i ON i.code = d.icd10 ' +
+      'LEFT JOIN icd9cm1 p9 ON i.code IS NULL AND p9.code = d.icd10 ' +
       'LEFT JOIN doctor dc ON dc.code = d.doctor ' +
       'WHERE d.vn = ? ORDER BY d.diagtype, d.icd10', [vn]);
     return rows.map((r) => ({
@@ -399,7 +409,8 @@ const NUMERIC_KEYS = new Set(['bps', 'bpd', 'temperature', 'bw', 'height', 'bmi'
 
 /** ฟิลด์ที่แก้ไขได้เพิ่มเติม (ไม่นับรวมในเปอร์เซ็นต์ความสมบูรณ์ 9 ช่อง) */
 const EXTRA_FIELDS = {
-  doctor: { table: 'ovst', col: 'doctor', type: 'text', label: 'แพทย์' }
+  doctor: { table: 'ovst', col: 'doctor', type: 'text', label: 'แพทย์' },
+  waist:  { table: 'opdscreen', col: 'waist', type: 'float', label: 'รอบเอว' }   // ใช้ในหน้าคลินิกโรคเรื้อรัง (CHRONICFU)
 };
 const ALL_FIELDS = Object.assign({}, CHECK_FIELDS, EXTRA_FIELDS);
 

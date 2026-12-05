@@ -112,7 +112,7 @@
     $('#qInput').addEventListener('input', function () {
       var v = this.value;
       clearTimeout(t);
-      t = setTimeout(function () { state.q = v; if (state.page === 'check') refresh(); }, 350);
+      t = setTimeout(function () { state.q = v; if (state.page === 'check' || GPAGES[state.page]) refresh(); }, 350);
     });
     $('#qInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') refresh(); });
   }
@@ -131,7 +131,10 @@
     dental: 'ตรวจข้อมูลทันตกรรม',
     physio: 'งานกายภาพบำบัด',
     anc: 'งานฝากครรภ์',
-    ipd: 'ผู้ป่วยใน'
+    ipd: 'ผู้ป่วยใน',
+    er: 'ห้องฉุกเฉิน (ACCIDENT)',
+    chronic: 'คลินิกโรคเรื้อรัง (CHRONICFU / LABFU)',
+    refer: 'งานส่งต่อ (Refer)'
   };
   var PAGE_SUB = {
     dashboard: 'ภาพรวมความสมบูรณ์ของข้อมูลผู้รับบริการ และรายการที่ลงเพิ่มผ่านระบบ',
@@ -139,7 +142,10 @@
     dental: 'ตรวจสอบความครบถ้วนของข้อมูลทันตกรรม (dental_care) — ช่องว่างแดงแก้ได้ทันที',
     physio: 'ตรวจสอบและเพิ่มข้อมูลงานกายภาพบำบัด',
     anc: 'ตรวจสอบความครบถ้วนงานฝากครรภ์ (PRENATAL / ANC / คลอด / หลังคลอด) — ช่องว่างแดงแก้ได้ทันที',
-    ipd: 'ตรวจสอบตามโครงสร้าง 43 แฟ้ม (ADMISSION / DIAGNOSIS / DRUG / PROCEDURE / CHARGE_IPD) + เงื่อนไขกองทุน — ช่องแดงแก้ได้ทันที'
+    ipd: 'ตรวจสอบตามโครงสร้าง 43 แฟ้ม (ADMISSION / DIAGNOSIS / DRUG / PROCEDURE / CHARGE_IPD) + เงื่อนไขกองทุน — ช่องแดงแก้ได้ทันที',
+    er: 'ผู้ป่วยอุบัติเหตุที่ห้องฉุกเฉิน ตามแฟ้ม ACCIDENT — ต้องลงครบทุกช่อง ช่องแดงแก้ได้ทันที',
+    chronic: 'visit ผู้ป่วยเบาหวาน/ความดัน ตามแฟ้ม CHRONICFU / LABFU (ตัวชี้วัด NCD) — ช่องแดงแก้ได้ทันที',
+    refer: 'ส่งต่อออก / รับส่งต่อเข้า ตามแฟ้ม REFER_HISTORY — ช่องแดงแก้ได้ทันที'
   };
 
   function go(page) {
@@ -152,9 +158,12 @@
     $('#pagePhysio').classList.toggle('hidden', page !== 'physio');
     $('#pageAnc').classList.toggle('hidden', page !== 'anc');
     $('#pageIpd').classList.toggle('hidden', page !== 'ipd');
-    $('#fgDep').classList.toggle('hidden', page === 'ipd');   // ผู้ป่วยในใช้ตัวเลือก ward ในหน้าแทน
+    Object.keys(GPAGES).forEach(function (m) { $('#' + GPAGES[m]).classList.toggle('hidden', page !== m); });
+    $('#fgDep').classList.toggle('hidden', page === 'ipd' || page === 'er' || page === 'refer');   // ผู้ป่วยในใช้ตัวเลือก ward ในหน้าแทน
     // เข้าหน้าผู้ป่วยในครั้งแรก → แสดงทุกคนใน ward (ไม่กรองเฉพาะที่ยังไม่ครบ)
     if (page === 'ipd' && !state.ipdVisited) { state.ipdVisited = true; $('#stSel').value = ''; }
+    // ห้องฉุกเฉิน: เข้าครั้งแรกแสดงทั้งหมดก่อน แล้วค่อยกดเลือกช่องที่ขาด
+    if (page === 'er' && !state.erVisited) { state.erVisited = true; $('#stSel').value = ''; gState('er').miss = ''; }
     $('#fgStatus').classList.toggle('hidden', dash);
     $('#fgSearch').classList.toggle('hidden', dash);
     $('#pageTitle').textContent = PAGE_TITLE[page] || '';
@@ -301,6 +310,8 @@
         if (guardExpiry(e)) return;
         ip.innerHTML = errCard(e.message);
       }
+    } else if (GPAGES[state.page]) {
+      await loadG(state.page);
     } else if (state.page === 'dental') {
       var dt = $('#pageDental');
       loading(dt);
@@ -460,6 +471,387 @@
     try { localStorage.setItem('fullfill.compact', on ? '1' : ''); } catch (e) { }
     var t = $('#pageIpd table.grid');
     if (t) stickyTwoRowHead(t);
+  }
+
+  /* ================= หน้าตรวจสอบแบบทั่วไป (ER / คลินิกโรคเรื้อรัง / Refer) =================
+   * ข้อมูลจาก data.gcheck: { fields, info, lookups, rows, summary, modes } — ช่องแดง = ต้องลงแต่ยังว่าง
+   * บันทึกผ่าน save.gfield / gcheck.action แล้ววาดแถวใหม่จากข้อมูลที่ server ส่งกลับ */
+  var GPAGES = { er: 'pageEr', chronic: 'pageChronic', refer: 'pageRefer' };
+  state.g = {};   // mod -> { data, mode, miss }
+
+  function gState(mod) { return state.g[mod] || (state.g[mod] = { data: null, mode: '', miss: '' }); }
+
+  async function loadG(mod) {
+    var root = $('#' + GPAGES[mod]);
+    var st = gState(mod);
+    loading(root);
+    try {
+      var d = await API.call('data.gcheck', Object.assign(params(), { mod: mod, mode: st.mode, miss: st.miss, status: state.status, q: state.q }));
+      st.data = d; st.mode = d.mode || '';
+      renderG(root, mod, d);
+    } catch (e) {
+      if (guardExpiry(e)) return;
+      root.innerHTML = errCard(e.message);
+    }
+  }
+
+  function gInfoCell(c, r) {
+    var v = cellVal(r[c.key]);
+    if (c.fmt === 'date') return '<td class="nowrap small">' + esc(UI.thaiDate(v) || '-') + '</td>';
+    if (c.fmt === 'time') return '<td class="small">' + esc(v || '-') + '</td>';
+    if (c.fmt === 'mono') return '<td class="t-mono small">' + esc(v || '-') + '</td>';
+    return '<td class="small nowrap">' + esc(v || '-') + '</td>';
+  }
+
+  function gFieldCell(f, r, d) {
+    var v = cellVal(r[f.key]);
+    var miss = (r._missing || []).indexOf(f.key) >= 0;
+    var w = 'min-width:' + (f.w || 110) + 'px';
+    var tip = miss ? ' title="' + esc(f.hint || 'ต้องลงข้อมูลช่องนี้') + '"' : (f.hint ? ' title="' + esc(f.hint) + '"' : '');
+    var attrs = ' data-key="' + esc(r.key) + '" data-field="' + esc(f.key) + '"';
+    if (f.type === 'ro') {
+      return '<td class="small' + (miss ? ' rored' : '') + '" style="' + w + ';white-space:normal"' + tip + '>' + esc(v || (miss ? 'ยังไม่ได้ลง' : '-')) + '</td>';
+    }
+    if (f.type === 'action') {
+      if (v) return '<td class="t-center small" style="' + w + '"><span class="badge badge-mint">✓ คลินิก ' + esc(v) + '</span></td>';
+      return '<td class="editcell blank t-center" style="' + w + '"' + tip + '><button class="btn btn-sm btn-primary gact"' + attrs +
+        ' data-action="' + esc(f.action) + '">＋ บันทึกเข้าคลินิก</button></td>';
+    }
+    if (f.type === 'diag') {
+      return '<td class="t-center" style="' + w + '"><button class="btn btn-soft btn-sm gdiag" data-vn="' + esc(r.vn) + '">✏️ แก้ไข Diag</button></td>';
+    }
+    if (!f.editable) return '<td class="small" style="' + w + '">' + esc(v || '-') + '</td>';
+    var h = '<td class="editcell' + (miss ? ' blank' : '') + '" style="' + w + '"' + tip + '>';
+    if (f.type === 'doctor') {
+      return h + '<input class="cin gdoc"' + attrs + ' data-code="' + esc(cellVal(r.doctor_code)) + '" value="' + esc(cellVal(r.doctor_name) || cellVal(r.doctor_code)) +
+        '" placeholder="ค้นหาแพทย์…" autocomplete="off"></td>';
+    }
+    if (f.type === 'icd10') {
+      return h + '<input class="cin gin gicd"' + attrs + ' value="' + esc(v) + '" list="gIcd_' + esc(d.mod) + '" autocomplete="off" title="' + esc(cellVal(r.pdx_name)) + '">' +
+        '<div class="cin-sub">' + esc(cellVal(r.pdx_name)) + '</div></td>';
+    }
+    if (f.type === 'select') {
+      var opts = (d.lookups && d.lookups[f.lookup]) || [];
+      var has = !v || opts.some(function (o) { return o.code === v; });
+      h += '<select class="select gin"' + attrs + '><option value="">— เลือก —</option>' +
+        (has ? '' : '<option value="' + esc(v) + '" selected>' + esc(v) + ' (ไม่มีในตาราง)</option>') +
+        opts.map(function (o) {
+          return '<option value="' + esc(o.code) + '"' + (o.code === v ? ' selected' : '') + '>' + esc(o.code) + ' · ' + esc(o.name) + '</option>';
+        }).join('') + '</select>';
+    } else {
+      var t = f.type === 'datetime' ? 'datetime-local' : (f.type === 'date' ? 'date' : 'text');
+      var im = (f.type === 'int' || f.type === 'num') ? ' inputmode="decimal"' : '';
+      h += '<input class="cin gin" type="' + t + '"' + im + attrs + ' value="' + esc(v) + '">';
+    }
+    return h + '</td>';
+  }
+
+  function gRowHtml(r, d) {
+    var h = '<tr data-key="' + esc(r.key) + '">' +
+      '<td class="t-center nowrap"><span class="pcbadge ' + UI.tone(r._percent) + '">' + r._percent + '%</span></td>';
+    (d.info || []).forEach(function (c) { h += gInfoCell(c, r); });
+    d.fields.forEach(function (f) { h += gFieldCell(f, r, d); });
+    return h + '</tr>';
+  }
+
+  function renderG(root, mod, d) {
+    var st = gState(mod);
+    var ss = d.summary || { total: 0, complete: 0, incomplete: 0, percent: 0, fields: [] };
+    var html = '<div class="stats">' +
+      stat('รายการทั้งหมด', UI.num(ss.total), 'ตามช่วงวันที่ที่เลือก', '📋', '') +
+      stat('ยังไม่ครบถ้วน', UI.num(ss.incomplete), 'มีช่องสีแดงต้องลง', '⚠️', 'peach') +
+      stat('ครบถ้วนแล้ว', UI.num(ss.complete), 'ครบทุกช่องที่ต้องลง', '✅', 'mint') +
+      stat('ความสมบูรณ์เฉลี่ย', ss.percent + '%', 'คิดเฉพาะช่องที่ต้องลงของแต่ละราย', '💜', 'sky') +
+      '</div>';
+
+    html += '<div class="card"><div class="card-head"><div class="card-title">' + esc(d.title) +
+      (d.total < d.grandTotal ? ' <span class="badge badge-violet small" style="margin-left:6px">แสดง ' + UI.num(d.total) + ' / ' + UI.num(d.grandTotal) + '</span>' : '') +
+      '</div>' +
+      (d.modes ? d.modes.map(function (m) {
+        return '<button class="btn btn-sm ' + (m.key === d.mode ? 'btn-primary' : 'btn-soft') + ' gmode" data-mode="' + esc(m.key) + '">' + esc(m.label) + '</button>';
+      }).join('') : '') +
+      (mod === 'chronic' ? (function () {
+        var cvm = (ss.fields || []).filter(function (f) { return f.key === 'cv_clinic'; })[0];
+        var n = cvm ? cvm.missing : 0;
+        return '<button class="btn btn-sm ' + (n ? 'btn-primary' : 'btn-soft') + '" id="btnAddClinic" data-n="' + n + '"' + (n ? '' : ' disabled') +
+          ' title="ลง clinic_visit ให้ทุก visit ในช่วงวันที่ ตามคลินิกที่ผู้ป่วยเป็นสมาชิก (DM / HT / ทั้งสอง)">🏥 เอาคนไข้เข้าคลินิก' + (n ? ' (' + UI.num(n) + ' ราย)' : ' — ครบแล้ว') + '</button>';
+      })() : '') +
+      (mod === 'er' ? '<button class="btn btn-sm btn-primary" id="btnErFill" title="เติมค่า ไม่ทราบ/ไม่มีข้อมูล ให้ช่องอุบัติเหตุที่ว่าง">🩹 เติมข้อมูลอุบัติเหตุ</button>' : '') +
+      '<span class="badge badge-rose small">🟥 ช่องสีแดง = ต้องลงแต่ยังว่าง · เลือก/พิมพ์แล้วบันทึกทันที</span></div>';
+    if (d.note) html += '<div class="small muted" style="padding:8px 18px;border-bottom:1px solid var(--line)">ℹ️ ' + esc(d.note) + '</div>';
+
+    if (ss.fields && ss.fields.length) {
+      html += '<div class="ipd-miss"><span class="small muted" style="align-self:center">ช่องที่ยังขาด:</span>' +
+        '<span class="chip gmiss' + (!st.miss ? ' on' : '') + '" data-key="">ทั้งหมด · ' + UI.num(d.grandTotal) + '</span>' + ss.fields.map(function (f) {
+        return '<span class="chip gmiss' + (st.miss === f.key ? ' on' : '') + '" data-key="' + esc(f.key) + '">' + esc(f.label) + ' · ' + UI.num(f.missing) + '</span>';
+      }).join('') + '</div>';
+    }
+
+    var rows = (d.rows || []).slice(0, RENDER_CAP);
+    if (!rows.length) {
+      html += '<div class="card-pad"><div class="empty"><div class="ico">🎉</div>ไม่พบรายการตามเงื่อนไขที่เลือก' +
+        '<div class="small mt-8">ลองเปลี่ยนช่วงวันที่ หรือสถานะข้อมูล</div></div></div>';
+    } else {
+      var groups = [];
+      d.fields.forEach(function (f) {
+        var gp = groups[groups.length - 1];
+        if (gp && gp.name === f.group) gp.n++; else groups.push({ name: f.group, n: 1 });
+      });
+      html += '<div class="table-wrap gridscroll" style="max-height:calc(100vh - 360px);overflow:auto"><table class="tbl grid"><thead><tr>' +
+        '<th class="nowrap" rowspan="2">%</th>' +
+        (d.info || []).map(function (c) { return '<th class="nowrap" rowspan="2">' + esc(c.label) + '</th>'; }).join('') +
+        groups.map(function (gp) { return '<th class="fgrp" colspan="' + gp.n + '">' + esc(gp.name) + '</th>'; }).join('') +
+        '</tr><tr>' +
+        d.fields.map(function (f) { return '<th class="nowrap edit-h"' + (f.hint ? ' title="' + esc(f.hint) + '"' : '') + '>' + esc(f.label) + '</th>'; }).join('') +
+        '</tr></thead><tbody>' + rows.map(function (r) { return gRowHtml(r, d); }).join('') + '</tbody></table></div>';
+      if (d.total > rows.length) {
+        html += '<div class="card-pad tiny muted t-center">⚡ แสดง ' + UI.num(rows.length) + ' จาก ' + UI.num(d.total) +
+          ' รายการ — เลือกสถานะ "ยังไม่ครบถ้วน" หรือแคบช่วงวันที่ให้เจาะจงขึ้น</div>';
+      }
+    }
+    html += '<datalist id="gIcd_' + esc(mod) + '"></datalist></div>';
+    root.innerHTML = html;
+    stickyTwoRowHead(root.querySelector('table.grid'));
+
+    $$('#' + GPAGES[mod] + ' .gmode').forEach(function (b) {
+      b.addEventListener('click', function () { st.mode = b.dataset.mode; st.miss = ''; loadG(mod); });
+    });
+    $$('#' + GPAGES[mod] + ' .gmiss').forEach(function (c) {
+      c.addEventListener('click', function () { st.miss = (!c.dataset.key || st.miss === c.dataset.key) ? '' : c.dataset.key; loadG(mod); });
+    });
+    bindGRows(root, mod);
+    var bf = root.querySelector('#btnErFill');
+    if (bf) bf.addEventListener('click', openErFill);
+    var bc = root.querySelector('#btnAddClinic');
+    if (bc) bc.addEventListener('click', async function () {
+      var n = Number(bc.dataset.n) || 0;
+      if (!window.confirm('เอาคนไข้เข้าคลินิก ' + UI.num(n) + ' ราย?\n\n' +
+        'ช่วงวันที่ ' + UI.thaiDate(state.from) + ' – ' + UI.thaiDate(state.to) + (state.dep ? ' (เฉพาะจุดบริการที่เลือก)' : '') + '\n' +
+        'จะบันทึก visit คลินิก (clinic_visit) ตามคลินิกที่ผู้ป่วยเป็นสมาชิก\nสมาชิกทั้งเบาหวานและความดัน จะลงทั้ง 2 คลินิก')) return;
+      bc.disabled = true; bc.innerHTML = '<span class="spin"></span> กำลังบันทึก…';
+      try {
+        var r = await API.call('gcheck.action', { mod: 'chronic', action: 'addclinicall', ctx: { from: state.from, to: state.to, dep: state.dep } });
+        UI.toast('บันทึกเข้าคลินิกแล้ว', 'เบาหวาน ' + UI.num(r.dm) + ' · ความดัน ' + UI.num(r.ht) + ' visit', 'ok', 5000);
+        loadG('chronic');
+      } catch (e) {
+        if (guardExpiry(e)) return;
+        UI.toast('บันทึกไม่สำเร็จ', e.message, 'err', 6000);
+        bc.disabled = false; bc.textContent = '🏥 เอาคนไข้เข้าคลินิก';
+      }
+    });
+  }
+
+  /* ---------- ห้องฉุกเฉิน: เติมข้อมูลอุบัติเหตุแบบกลุ่ม (ค่า ไม่ทราบ/ไม่มีข้อมูล) ---------- */
+  async function openErFill() {
+    var mroot = $('#modalRoot');
+    mroot.innerHTML = '<div class="modal-back" id="efBack"><div class="modal" style="max-width:96vw;width:96vw">' +
+      '<div class="modal-head"><div><h3 style="font-size:17px">🩹 เติมข้อมูลอุบัติเหตุ</h3>' +
+      '<div class="small muted">ช่วงวันที่ ' + esc(UI.thaiDate(state.from)) + ' – ' + esc(UI.thaiDate(state.to)) +
+      ' · ช่องแดง = ยังไม่ครบ จะถูกเติมด้วยค่าที่หัวคอลัมน์</div></div>' +
+      '<button class="x-btn" id="efClose">✕</button></div>' +
+      '<div class="modal-body" id="efBody" style="padding:0"><div class="empty" style="padding:30px"><span class="spin dark" style="width:26px;height:26px;border-width:3px"></span>' +
+      '<div class="mt-8">กำลังโหลด…</div></div></div>' +
+      '<div class="modal-foot"><span class="small" id="efCount" style="margin-right:auto"></span>' +
+      '<button class="btn btn-soft" id="efCancel">ยกเลิก</button>' +
+      '<button class="btn btn-primary" id="efApply" disabled>💾 ปรับปรุงข้อมูล</button></div>' +
+      '</div></div>';
+    var close = function () { mroot.innerHTML = ''; };
+    $('#efClose').addEventListener('click', close);
+    $('#efCancel').addEventListener('click', close);
+    $('#efBack').addEventListener('click', function (e) { if (e.target.id === 'efBack') close(); });
+
+    var d;
+    try {
+      d = await API.call('gcheck.action', { mod: 'er', action: 'filllist', ctx: { from: state.from, to: state.to } });
+    } catch (e) {
+      if (guardExpiry(e)) return;
+      $('#efBody').innerHTML = errCard(e.message);
+      return;
+    }
+    if (!d.rows.length) {
+      $('#efBody').innerHTML = '<div class="empty" style="padding:30px"><div class="ico">🎉</div>ข้อมูลอุบัติเหตุครบทุกรายในช่วงวันที่นี้แล้ว (' + UI.num(d.total) + ' ราย)</div>';
+      return;
+    }
+    var h = '<div class="table-wrap" style="max-height:calc(100vh - 230px);overflow:auto"><table class="tbl grid" id="efTbl"><thead><tr>' +
+      '<th class="t-center"><input type="checkbox" id="efAll" checked title="เลือก/ไม่เลือกทั้งหมด"></th>' +
+      '<th class="nowrap">วันที่</th><th class="nowrap">HN</th><th class="nowrap">ชื่อผู้ป่วย</th><th class="nowrap">ประเภทผู้ป่วย ER</th>' +
+      d.rules.map(function (r) {
+        return '<th class="nowrap small" style="min-width:110px">' + esc(r.label) +
+          '<div class="tiny" style="font-weight:400;opacity:.8">เติม: ' + esc(r.val) + (r.name ? ' · ' + esc(r.name) : '') + '</div></th>';
+      }).join('') + '</tr></thead><tbody>';
+    d.rows.forEach(function (r) {
+      h += '<tr><td class="t-center"><input type="checkbox" class="efChk" value="' + esc(r.vn) + '" checked></td>' +
+        '<td class="nowrap small">' + esc(UI.thaiDate(r.vstdate)) + '</td>' +
+        '<td class="t-mono small">' + esc(r.hn) + '</td>' +
+        '<td class="nowrap small">' + esc(r.ptname) + (r.nond ? ' <span class="badge badge-violet tiny" title="ยังไม่มีแถว er_nursing_detail — จะสร้างให้ก่อน">ใหม่</span>' : '') + '</td>' +
+        '<td class="nowrap small">' + esc(r.er_pt_type_name || '-') + '</td>' +
+        d.rules.map(function (rule) {
+          var need = r.need.indexOf(rule.key) >= 0;
+          var v = r.cur[rule.key];
+          return '<td class="t-center small' + (need ? ' rored' : '') + '">' + (need ? esc(v || 'ว่าง') : '<span class="muted">' + esc(v || '-') + '</span>') + '</td>';
+        }).join('') + '</tr>';
+    });
+    h += '</tbody></table></div>';
+    $('#efBody').innerHTML = h;
+
+    var chks = function () { return $$('#efTbl .efChk'); };
+    var upd = function () {
+      var n = chks().filter(function (c) { return c.checked; }).length;
+      $('#efCount').innerHTML = 'เลือก <b>' + UI.num(n) + '</b> / ' + UI.num(d.rows.length) + ' ราย ที่ข้อมูลอุบัติเหตุยังไม่ครบ';
+      $('#efApply').disabled = n === 0;
+      $('#efAll').checked = n === d.rows.length;
+      $('#efAll').indeterminate = n > 0 && n < d.rows.length;
+    };
+    $('#efAll').addEventListener('change', function () { var on = this.checked; chks().forEach(function (c) { c.checked = on; }); upd(); });
+    chks().forEach(function (c) { c.addEventListener('change', upd); });
+    upd();
+
+    $('#efApply').addEventListener('click', async function () {
+      var vns = chks().filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+      if (!vns.length) return;
+      if (!window.confirm('ยืนยันเติมข้อมูลอุบัติเหตุให้ ' + UI.num(vns.length) + ' ราย?\n\n' +
+        'ช่องที่ว่างจะถูกเติมด้วยค่าที่หัวคอลัมน์ (ไม่ทราบ/ไม่มีข้อมูล)\nรายที่ยังไม่มีแถว er_nursing_detail จะถูกสร้างให้ก่อน')) return;
+      var btn = this;
+      btn.disabled = true; btn.innerHTML = '<span class="spin"></span> กำลังปรับปรุง…';
+      try {
+        var r = await API.call('gcheck.action', { mod: 'er', action: 'fillapply', ctx: { vns: vns } });
+        var tot = Object.keys(r.counts || {}).reduce(function (a, k) { return a + (r.counts[k] || 0); }, 0);
+        UI.toast('ปรับปรุงข้อมูลแล้ว', UI.num(r.visits) + ' ราย · สร้างแถวใหม่ ' + UI.num(r.inserted) + ' · เติม ' + UI.num(tot) + ' ช่อง', 'ok', 5000);
+        close();
+        loadG('er');
+      } catch (e) {
+        if (guardExpiry(e)) return;
+        UI.toast('ปรับปรุงไม่สำเร็จ', e.message, 'err', 6000);
+        btn.disabled = false; btn.innerHTML = '💾 ปรับปรุงข้อมูล';
+      }
+    });
+  }
+
+  function gRowByKey(mod, key) {
+    var d = gState(mod).data;
+    return d ? (d.rows || []).filter(function (r) { return r.key === key; })[0] : null;
+  }
+
+  function gReplaceRow(root, mod, row) {
+    var d = gState(mod).data;
+    if (!d || !row) return;
+    d.rows = d.rows.map(function (r) { return r.key === row.key ? row : r; });
+    var tr = root.querySelector('tr[data-key="' + (window.CSS && CSS.escape ? CSS.escape(row.key) : row.key) + '"]');
+    if (!tr) return;
+    var tmp = document.createElement('tbody');
+    tmp.innerHTML = gRowHtml(row, d);
+    var nt = tmp.firstChild;
+    tr.parentNode.replaceChild(nt, tr);
+    bindGRows(nt, mod);
+    nt.classList.add('saved-row');
+    setTimeout(function () { nt.classList.remove('saved-row'); }, 1200);
+  }
+
+  function bindGRows(scope, mod) {
+    var root = $('#' + GPAGES[mod]);
+    scope.querySelectorAll('.gin').forEach(function (el) {
+      el.dataset.orig = el.value;
+      if (el.tagName === 'SELECT') {
+        el.addEventListener('change', function () { commitG(root, mod, el); });
+      } else {
+        el.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') { e.preventDefault(); el.blur(); }
+          else if (e.key === 'Escape') { el.value = el.dataset.orig; el.blur(); }
+        });
+        el.addEventListener('blur', function () { commitG(root, mod, el); });
+      }
+    });
+    // Pdx: เติมตัวเลือก ICD10 อัตโนมัติ (เหมือนหน้า OPD)
+    scope.querySelectorAll('.gicd').forEach(function (el) {
+      var t = null;
+      el.addEventListener('input', function () {
+        var q = el.value.trim();
+        clearTimeout(t);
+        if (q.length < 2) return;
+        t = setTimeout(async function () {
+          try {
+            var r = await API.call('data.icd10', { q: q });
+            var dl = document.getElementById('gIcd_' + mod);
+            if (dl) dl.innerHTML = r.items.map(function (i) {
+              return '<option value="' + esc(i.code) + '">' + esc(i.code) + ' · ' + esc(i.name) + '</option>';
+            }).join('');
+          } catch (e) { /* เงียบ */ }
+        }, 300);
+      });
+    });
+    // แพทย์: ค้นหาแล้วเลือกจากรายการ (บันทึก ovstdiag.doctor ของ Pdx)
+    scope.querySelectorAll('.gdoc').forEach(function (inp) {
+      bindDoctorSearch(inp, async function (code, name) {
+        if (String(code) === String(inp.dataset.code || '')) { inp.value = inp.dataset.orig; return; }
+        var row = gRowByKey(mod, inp.dataset.key);
+        if (!row) return;
+        var td = inp.closest('td');
+        if (!td.classList.contains('blank') &&
+          !window.confirm('ช่อง “แพทย์” มีข้อมูลอยู่แล้ว\n\nเดิม : ' + (inp.dataset.orig || '(ว่าง)') + '\nใหม่ : ' + name + '\n\nยืนยันการแก้ไขทับข้อมูลเดิมหรือไม่?')) {
+          inp.value = inp.dataset.orig; return;
+        }
+        var prev = inp.dataset.orig;
+        inp.dataset.orig = inp.value = name;
+        inp.disabled = true; td.classList.add('saving');
+        try {
+          var r = await API.call('save.gfield', { mod: mod, mode: gState(mod).mode, field: 'doctor', key: row.key, ctx: row._ctx, value: code });
+          UI.toast('บันทึกแพทย์แล้ว', name, 'ok', 1600);
+          if (r.row) gReplaceRow(root, mod, r.row);
+        } catch (e) {
+          if (guardExpiry(e)) return;
+          inp.dataset.orig = inp.value = prev;
+          td.classList.add('err');
+          UI.toast('บันทึกไม่สำเร็จ', e.message, 'err', 5000);
+        } finally {
+          inp.disabled = false; td.classList.remove('saving');
+        }
+      });
+    });
+    scope.querySelectorAll('.gdiag').forEach(function (b) {
+      b.addEventListener('click', function () { openDiagModal(b.dataset.vn); });
+    });
+    scope.querySelectorAll('.gact').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        var row = gRowByKey(mod, b.dataset.key);
+        if (!row) return;
+        if (!window.confirm('บันทึก visit นี้เข้าคลินิกที่ผู้ป่วยเป็นสมาชิก (' + (row.member || '-') + ') ?\n\nVN ' + (row.vn || '') + ' · ' + (row.ptname || ''))) return;
+        b.disabled = true;
+        try {
+          var r = await API.call('gcheck.action', { mod: mod, action: b.dataset.action, key: row.key, ctx: row._ctx });
+          UI.toast('บันทึกแล้ว', 'เพิ่มเป็น visit คลินิก ' + (r.added || 0) + ' คลินิก', 'ok', 2500);
+          gReplaceRow(root, mod, r.row);
+        } catch (e) {
+          if (guardExpiry(e)) return;
+          UI.toast('บันทึกไม่สำเร็จ', e.message, 'err', 5000);
+          b.disabled = false;
+        }
+      });
+    });
+  }
+
+  async function commitG(root, mod, el) {
+    var val = String(el.value).trim();
+    if (val === (el.dataset.orig || '')) return;
+    var row = gRowByKey(mod, el.dataset.key);
+    if (!row) return;
+    var td = el.closest('td');
+    if (!val) { el.value = el.dataset.orig; return; }   // ไม่ลบค่าเดิมจากหน้านี้
+    if (!td.classList.contains('blank') && el.dataset.orig) {
+      if (!window.confirm('ช่องนี้มีข้อมูลอยู่แล้ว\n\nเดิม : ' + el.dataset.orig + '\nใหม่ : ' + val + '\n\nยืนยันการแก้ไขทับข้อมูลเดิมหรือไม่?')) { el.value = el.dataset.orig; return; }
+    }
+    el.disabled = true; td.classList.add('saving');
+    try {
+      var r = await API.call('save.gfield', { mod: mod, mode: gState(mod).mode, field: el.dataset.field, key: row.key, ctx: row._ctx, value: val });
+      if (r.row) gReplaceRow(root, mod, r.row);
+      else { el.dataset.orig = val; td.classList.remove('blank'); }
+    } catch (e) {
+      if (guardExpiry(e)) return;
+      td.classList.add('err');
+      UI.toast('บันทึกไม่สำเร็จ', e.message, 'err', 5000);
+      el.value = el.dataset.orig;
+    } finally {
+      el.disabled = false; td.classList.remove('saving');
+    }
   }
 
   function pct(a, b) { return b ? Math.round((a / b) * 100) : 0; }
