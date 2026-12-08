@@ -207,6 +207,15 @@
   }
   .burger { display: none; }
   @media (max-width: 900px) { .burger { display: inline-flex; } }
+  /* ---- ตรวจสอบ Fee Schedule ---- */
+  .fee-bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:12px 18px; border-bottom:1px solid var(--line); }
+  .fee-bar .fee-room { flex:0 1 480px; min-width:280px; }
+  .fee-bar .fee-room .cb-dd { max-height: 360px; }
+  tr.fee-type { cursor:pointer; }
+  tr.fee-type:hover > td { background: var(--violet-50); }
+  tr.fee-type.on > td { background: #efe7fd; font-weight:600; }
+  .fee-meter { height:8px; border-radius:99px; background: var(--violet-100, #f1ebfc); overflow:hidden; min-width:90px; }
+  .fee-meter > i { display:block; height:100%; background: linear-gradient(90deg, var(--violet-300, #b89cf0), var(--violet-500, #9474dc)); border-radius:99px; }
 </style>
 </head>
 <body>
@@ -251,6 +260,9 @@
       </button>
       <button class="nav-item" data-page="refer">
         <span class="ic">🚐</span><span>งานส่งต่อ (Refer)</span>
+      </button>
+      <button class="nav-item" data-page="fee">
+        <span class="ic">💰</span><span>ตรวจสอบ Fee scheduled</span>
       </button>
     </nav>
 
@@ -331,6 +343,8 @@
       <section id="pageEr" class="hidden"></section>
       <section id="pageChronic" class="hidden"></section>
       <section id="pageRefer" class="hidden"></section>
+      <!-- หน้าตรวจสอบ Fee Schedule -->
+      <section id="pageFee" class="hidden"></section>
     </div>
   </div>
 </div>

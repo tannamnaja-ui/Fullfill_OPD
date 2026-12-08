@@ -33,6 +33,7 @@ function gmod(name) {
 const emr = require('./lib/emr');
 const audit = require('./lib/audit');
 const bms = require('./lib/bms');
+const fee = require('./lib/fee');
 
 const PORT = process.env.PORT || 3006;
 const APP_SECRET = cfgStore.appSecret();
@@ -53,7 +54,8 @@ const ENDPOINTS = [
   'data.ipdcheck', 'data.ipddetail', 'save.ipdfield', 'data.icd9',
   'ipd.diagadd', 'ipd.diagupdate', 'ipd.diagdelete', 'ipd.procadd', 'ipd.procupdate', 'ipd.procdelete',
   'save.visit',
-  'data.gcheck', 'save.gfield', 'gcheck.action'
+  'data.gcheck', 'save.gfield', 'gcheck.action',
+  'data.fee'
 ];
 const ROUTE_MAP = {};      // ชื่อ -> รหัส
 const ROUTE_REV = {};      // รหัส -> ชื่อ
@@ -424,6 +426,12 @@ async function handle(name, p, session, req, res) {
         fields: gcheck.meta(fields), info: m.infoOf ? m.infoOf(mode) : m.INFO, lookups, summary,
         grandTotal: all.length, total: rows.length, rows: rows.slice(0, 3000)
       };
+    }
+
+    /* ---- ตรวจสอบ Fee Schedule (ovst_fee_schedule) ---- */
+    case 'data.fee': {
+      const cfg = await contextFor(session);
+      return await fee.report(cfg, { from: dateOr(p.from), to: dateOr(p.to || p.from), dep: p.dep, type: p.type, q: p.q, detail: !!p.detail });
     }
 
     case 'save.gfield': {
