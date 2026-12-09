@@ -211,6 +211,14 @@
   .fee-bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:12px 18px; border-bottom:1px solid var(--line); }
   .fee-bar .fee-room { flex:0 1 480px; min-width:280px; }
   .fee-bar .fee-room .cb-dd { max-height: 360px; }
+  .fee-chk { display:inline-flex; align-items:center; gap:7px; font-size:14px; font-weight:600; color: var(--violet-700); cursor:pointer;
+    padding:6px 12px; border-radius:99px; background: var(--violet-50); border:1px solid var(--violet-150); user-select:none; }
+  .fee-chk input { width:16px; height:16px; accent-color: var(--violet-500, #9474dc); }
+  tr.fee-sum > td { background: var(--surface-2); }
+  tr.fee-roomrow.on > td { background: #efe7fd; }
+  tr.fee-sub > td { background: #faf7ff; padding-top: 4px; padding-bottom: 12px; }
+  .fee-subtbl { background:#fff; border:1px solid var(--violet-150); border-radius: 10px; overflow:hidden; }
+  .fee-subtbl th { font-size: 12.5px; }
   tr.fee-type { cursor:pointer; }
   tr.fee-type:hover > td { background: var(--violet-50); }
   tr.fee-type.on > td { background: #efe7fd; font-weight:600; }

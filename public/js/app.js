@@ -558,13 +558,13 @@
   }
 
   /* ================= ตรวจสอบ Fee Schedule ================= */
-  state.fee = { dep: '', type: '', detail: false };   // detail = แสดงรายชื่อผู้รับบริการ (กดปุ่มก่อน)
+  state.fee = { dep: '', type: '', detail: false, byRoom: false, open: {} };   // byRoom = แสดงตามห้องที่ลงข้อมูล, open = ห้องที่กางรายละเอียด   // detail = แสดงรายชื่อผู้รับบริการ (กดปุ่มก่อน)
 
   async function loadFee() {
     var root = $('#pageFee');
     loading(root);
     try {
-      var d = await API.call('data.fee', { from: state.from, to: state.to, dep: state.fee.dep, type: state.fee.type, q: state.q, detail: state.fee.detail ? 1 : 0 });
+      var d = await API.call('data.fee', { from: state.from, to: state.to, dep: state.fee.dep, type: state.fee.type, q: state.q, detail: state.fee.detail ? 1 : 0, byRoom: state.fee.byRoom ? 1 : 0 });
       // ห้อง/รายการที่เลือกไว้ไม่มีในช่วงวันที่ใหม่ → กลับไปดูทั้งหมด
       if (state.fee.dep && !d.rooms.some(function (r) { return r.depcode === state.fee.dep; })) { state.fee.dep = ''; state.fee.type = ''; return loadFee(); }
       if (state.fee.type && !d.types.some(function (t) { return t.type_id === state.fee.type; })) { state.fee.type = ''; return loadFee(); }
@@ -595,6 +595,7 @@
       '<div class="cb-wrap fee-room"><input class="input" type="text" id="feeRoom" autocomplete="off" placeholder="— ทุกห้อง — (' + UI.num(d.allTotal) + ') · พิมพ์ค้นหาชื่อ/รหัสห้อง" value="' +
         esc(room ? room.dep_name + ' (' + UI.num(room.n) + ')' : '') + '"><div class="cb-dd" id="feeRoomDD"></div></div>' +
       (d.dep ? '<button class="btn btn-sm btn-soft" id="feeAllRoom">ดูทั้งหมดทุกห้อง</button>' : '') +
+      '<label class="fee-chk"><input type="checkbox" id="feeByRoom"' + (st.byRoom ? ' checked' : '') + '> แสดงตามห้องที่ลงข้อมูล</label>' +
       (d.types.length ? '<button class="btn btn-sm ' + (st.detail ? 'btn-soft' : 'btn-primary') + '" id="feeDetail">' +
         (st.detail ? '🔼 ซ่อนรายละเอียด' : '📋 แสดงตามรายละเอียด') + '</button>' : '') +
       '<span class="small muted" style="margin-left:auto">วันที่ ' + esc(dateTxt) + '</span></div>';
@@ -606,7 +607,8 @@
       bindFee(root);
       return;
     }
-    html += '<div class="table-wrap"><table class="tbl"><thead><tr>' +
+    if (st.byRoom) html += feeRoomTable(d);
+    else html += '<div class="table-wrap"><table class="tbl"><thead><tr>' +
       '<th class="nowrap">#</th><th>รายการ Fee Schedule</th><th class="nowrap">ADP</th>' +
       '<th class="nowrap t-right">จำนวนที่ลง</th><th class="nowrap t-right">visit</th>' + (d.dep ? '' : '<th class="nowrap t-right">ห้อง</th>') +
       '<th style="width:20%"></th><th></th></tr></thead><tbody>' +
@@ -661,6 +663,42 @@
     if (st.scroll) { st.scroll = false; var L = root.querySelector('#feeList'); if (L) L.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   }
 
+  /** ตารางแสดงตามห้องที่ลงข้อมูล: ห้อง + จำนวน, กด "รายละเอียด" กางรายการที่ห้องนั้นลงพร้อมจำนวน */
+  function feeRoomTable(d) {
+    var st = state.fee, rt = d.roomTypes || {};
+    var rooms = d.rooms.filter(function (r) { return !d.dep || r.depcode === d.dep; });
+    var max = rooms.length ? Math.max.apply(null, rooms.map(function (r) { return r.n; })) : 1;
+    var sum = rooms.reduce(function (a, r) { return a + r.n; }, 0);
+    return '<div class="table-wrap"><table class="tbl"><thead><tr>' +
+      '<th class="nowrap">#</th><th>ห้องที่ลงข้อมูล</th><th class="nowrap t-right">จำนวนที่ลง</th><th class="nowrap t-right">visit</th>' +
+      '<th class="nowrap t-right">ชนิดรายการ</th><th style="width:22%"></th><th></th></tr></thead><tbody>' +
+      '<tr class="fee-sum"><td></td><td><b>รวมทุกห้อง</b></td><td class="t-right"><b>' + UI.num(sum) + '</b></td><td></td><td></td><td></td><td></td></tr>' +
+      rooms.map(function (r, i) {
+        var list = rt[r.depcode] || [];
+        var open = !!st.open[r.depcode];
+        var h = '<tr class="fee-roomrow' + (open ? ' on' : '') + '" data-dep="' + esc(r.depcode) + '">' +
+          '<td class="muted">' + (i + 1) + '</td><td><b>' + esc(r.dep_name) + '</b></td>' +
+          '<td class="t-right"><b>' + UI.num(r.n) + '</b></td><td class="t-right">' + UI.num(r.visits) + '</td>' +
+          '<td class="t-right">' + UI.num(list.length) + '</td>' +
+          '<td><div class="fee-meter"><i style="width:' + Math.max(2, Math.round(r.n * 100 / max)) + '%"></i></div></td>' +
+          '<td class="nowrap"><button class="btn btn-sm ' + (open ? 'btn-primary' : 'btn-soft') + ' fee-ropen" data-dep="' + esc(r.depcode) + '">' +
+          (open ? '🔼 ซ่อน' : 'รายละเอียด') + '</button></td></tr>';
+        if (open) {
+          h += '<tr class="fee-sub"><td></td><td colspan="6"><table class="tbl fee-subtbl"><thead><tr>' +
+            '<th>รายการ Fee Schedule ที่ห้องนี้ลง</th><th class="nowrap">ADP</th><th class="nowrap t-right">จำนวน</th><th class="nowrap t-right">visit</th><th></th></tr></thead><tbody>' +
+            list.map(function (t) {
+              return '<tr><td>' + esc(t.type_name) + '</td><td class="nowrap mono small">' + esc(t.adp_code || '—') + '</td>' +
+                '<td class="t-right"><b>' + UI.num(t.n) + '</b></td><td class="t-right">' + UI.num(t.visits) + '</td>' +
+                '<td class="nowrap t-right"><button class="btn btn-sm btn-soft fee-rlist" data-dep="' + esc(r.depcode) + '" data-type="' + esc(t.type_id) + '">👥 รายชื่อ</button></td></tr>';
+            }).join('') +
+            '<tr><td colspan="2" class="muted">รวม</td><td class="t-right"><b>' + UI.num(r.n) + '</b></td><td></td>' +
+            '<td class="nowrap t-right"><button class="btn btn-sm btn-soft fee-rlist" data-dep="' + esc(r.depcode) + '" data-type="">👥 รายชื่อทั้งห้อง</button></td></tr>' +
+            '</tbody></table></td></tr>';
+        }
+        return h;
+      }).join('') + '</tbody></table></div></div>';
+  }
+
   /** ช่องเลือกห้องแบบพิมพ์ค้นหา realtime (ชื่อห้อง / รหัสห้อง) */
   function bindFeeRoom(root) {
     var inp = root.querySelector('#feeRoom'), dd = root.querySelector('#feeRoomDD');
@@ -705,6 +743,21 @@
     bindFeeRoom(root);
     var all = root.querySelector('#feeAllRoom');
     if (all) all.addEventListener('click', function () { state.fee.dep = ''; state.fee.type = ''; loadFee(); });
+    var br = root.querySelector('#feeByRoom');
+    if (br) br.addEventListener('change', function () { state.fee.byRoom = this.checked; state.fee.type = ''; loadFee(); });
+    root.querySelectorAll('.fee-ropen').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var k = b.dataset.dep;
+        if (state.fee.open[k]) delete state.fee.open[k]; else state.fee.open[k] = true;
+        renderFee(root, state.feeData);
+      });
+    });
+    root.querySelectorAll('.fee-rlist').forEach(function (b) {
+      b.addEventListener('click', function () {
+        state.fee.dep = b.dataset.dep; state.fee.type = b.dataset.type; state.fee.open[b.dataset.dep] = true;
+        state.fee.detail = true; state.fee.scroll = true; loadFee();
+      });
+    });
     var det = root.querySelector('#feeDetail');
     if (det) det.addEventListener('click', function () { state.fee.detail = !state.fee.detail; state.fee.scroll = state.fee.detail; loadFee(); });
     root.querySelectorAll('tr.fee-type').forEach(function (tr) {

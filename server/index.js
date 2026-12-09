@@ -431,7 +431,7 @@ async function handle(name, p, session, req, res) {
     /* ---- ตรวจสอบ Fee Schedule (ovst_fee_schedule) ---- */
     case 'data.fee': {
       const cfg = await contextFor(session);
-      return await fee.report(cfg, { from: dateOr(p.from), to: dateOr(p.to || p.from), dep: p.dep, type: p.type, q: p.q, detail: !!p.detail });
+      return await fee.report(cfg, { from: dateOr(p.from), to: dateOr(p.to || p.from), dep: p.dep, type: p.type, q: p.q, detail: !!p.detail, byRoom: !!p.byRoom });
     }
 
     case 'save.gfield': {

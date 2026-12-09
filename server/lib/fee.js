@@ -78,6 +78,24 @@ async function list(cfg, from, to, dep, typeId, q) {
   return out;
 }
 
+/** แยกรายการ Fee Schedule ตามห้องที่ลง (ใช้กับมุมมอง "แสดงตามห้องที่ลงข้อมูล") */
+async function roomTypes(cfg, from, to) {
+  const rows = await db.query(cfg,
+    'SELECT f.depcode AS depcode, f.nhso_fee_schedule_type_id AS type_id, MAX(t.nhso_fee_schedule_type_name) AS type_name,' +
+    ' MAX(t.adp_code) AS adp_code, COUNT(*) AS n, COUNT(DISTINCT f.vn) AS visits' +
+    base(cfg) + ' GROUP BY f.depcode, f.nhso_fee_schedule_type_id ORDER BY f.depcode, COUNT(*) DESC', [from, to]);
+  const out = {};
+  rows.forEach((r) => {
+    const k = r.depcode || '';
+    (out[k] = out[k] || []).push({
+      type_id: r.type_id == null ? '' : String(r.type_id),
+      type_name: r.type_name || '(ไม่พบชื่อรายการ #' + (r.type_id == null ? '-' : r.type_id) + ')',
+      adp_code: r.adp_code || '', n: Number(r.n), visits: Number(r.visits)
+    });
+  });
+  return out;
+}
+
 /** จำนวน visit ที่มีการลง Fee Schedule (กรองห้องได้) */
 async function visitTotal(cfg, from, to, dep) {
   const params = [from, to];
@@ -91,14 +109,15 @@ async function report(cfg, p) {
   const { from, to } = p;
   const dep = p.dep ? String(p.dep) : '';
   const typeId = p.type ? String(p.type) : '';
-  const [rm, ty, rows, vAll] = await Promise.all([rooms(cfg, from, to), types(cfg, from, to, dep), list(cfg, from, to, dep, typeId, p.q), visitTotal(cfg, from, to, dep)]);
+  const [rm, ty, rows, vAll, rt] = await Promise.all([rooms(cfg, from, to), types(cfg, from, to, dep), list(cfg, from, to, dep, typeId, p.q),
+    visitTotal(cfg, from, to, dep), p.byRoom ? roomTypes(cfg, from, to) : Promise.resolve(null)]);
   const total = ty.reduce((a, t) => a + t.n, 0);
   const visits = new Set(rows.map((r) => r.vn));
   return {
     from, to, dep, type: typeId, rooms: rm, types: ty, total,
     allTotal: rm.reduce((a, r) => a + r.n, 0),
     visitCount: visits.size,
-    visitAll: vAll,
+    visitAll: vAll, roomTypes: rt,
     rowTotal: rows.length, rows: p.detail ? rows.slice(0, 3000) : []
   };
 }
