@@ -34,6 +34,7 @@ const emr = require('./lib/emr');
 const audit = require('./lib/audit');
 const bms = require('./lib/bms');
 const fee = require('./lib/fee');
+const ptf = require('./lib/ptfilter');
 
 const PORT = process.env.PORT || 3006;
 const APP_SECRET = cfgStore.appSecret();
@@ -314,10 +315,10 @@ async function handle(name, p, session, req, res) {
       const from = dateOr(p.from), to = dateOr(p.to || p.from);
       const dep = p.dep ? String(p.dep) : '';
       // ใช้คิวรี่เดียวกับหน้าตรวจสอบ (LEFT JOIN ล้วน ไม่มี correlated subquery ต่อแถว)
-      const rows = await opd.checkList(cfg, from, to, dep, 20000);
-      const sum = opd.summarizeCheck(rows);
+      const pf = await ptf.apply(cfg, await opd.checkList(cfg, from, to, dep, 20000), p.pttype);
+      const sum = opd.summarizeCheck(pf.rows);
       const added = audit.summary(audit.read(from, to, dep));
-      return { from, to, dep, summary: sum, added };
+      return { from, to, dep, summary: sum, added, pttype: pf.pttype, pttypes: pf.pttypes };
     }
 
     case 'data.visits': {
@@ -351,7 +352,8 @@ async function handle(name, p, session, req, res) {
       const cfg = await contextFor(session);
       const from = dateOr(p.from), to = dateOr(p.to || p.from);
       const dep = p.dep ? String(p.dep) : '';
-      const all = await opd.checkList(cfg, from, to, dep, 20000);
+      const pf = await ptf.apply(cfg, await opd.checkList(cfg, from, to, dep, 20000), p.pttype);
+      const all = pf.rows;
       // สรุปด้านบนอิงเฉพาะวันที่ + ห้องตรวจ (ไม่แปรตามสถานะ/คำค้น)
       const summary = opd.summarizeCheck(all);
 
@@ -367,7 +369,7 @@ async function handle(name, p, session, req, res) {
           String(r.ptname || '').toLowerCase().includes(q) ||
           String(r.oqueue || '').toLowerCase().includes(q));
       }
-      return { from, to, dep, fields: opd.CHECK_META, summary, grandTotal: all.length, total: rows.length, rows: rows.slice(0, 3000) };
+      return { from, to, dep, pttype: pf.pttype, pttypes: pf.pttypes, fields: opd.CHECK_META, summary, grandTotal: all.length, total: rows.length, rows: rows.slice(0, 3000) };
     }
 
     /* ---- แก้ไขการวินิจฉัย (ovstdiag) ของ visit ---- */
@@ -418,11 +420,13 @@ async function handle(name, p, session, req, res) {
       const mode = m.modes ? (m.modes.some((x) => x.key === p.mode) ? String(p.mode) : m.modes[0].key) : '';
       const q = { from: dateOr(p.from), to: dateOr(p.to || p.from), dep: p.dep ? String(p.dep) : '', mode };
       const fields = m.fieldsOf ? m.fieldsOf(mode) : m.FIELDS;
-      const [all, lookups] = await Promise.all([m.list(cfg, q), gcheck.loadLookups(cfg, m.LOOKUPS || {})]);
+      const [all0, lookups] = await Promise.all([m.list(cfg, q), gcheck.loadLookups(cfg, m.LOOKUPS || {})]);
+      const pf = await ptf.apply(cfg, all0, p.pttype);
+      const all = pf.rows;
       const summary = gcheck.summarize(all, fields);
       const rows = gcheck.filterRows(all, p);
       return {
-        mod: m.id, title: m.title, note: m.note || '', mode, modes: m.modes || null, from: q.from, to: q.to,
+        mod: m.id, title: m.title, note: m.note || '', mode, pttype: pf.pttype, pttypes: pf.pttypes, modes: m.modes || null, from: q.from, to: q.to,
         fields: gcheck.meta(fields), info: m.infoOf ? m.infoOf(mode) : m.INFO, lookups, summary,
         grandTotal: all.length, total: rows.length, rows: rows.slice(0, 3000)
       };
@@ -431,7 +435,7 @@ async function handle(name, p, session, req, res) {
     /* ---- ตรวจสอบ Fee Schedule (ovst_fee_schedule) ---- */
     case 'data.fee': {
       const cfg = await contextFor(session);
-      return await fee.report(cfg, { from: dateOr(p.from), to: dateOr(p.to || p.from), dep: p.dep, type: p.type, q: p.q, detail: !!p.detail, byRoom: !!p.byRoom });
+      return await fee.report(cfg, { from: dateOr(p.from), to: dateOr(p.to || p.from), dep: p.dep, type: p.type, q: p.q, detail: !!p.detail, byRoom: !!p.byRoom, pttype: p.pttype ? String(p.pttype) : '' });
     }
 
     case 'save.gfield': {
@@ -470,7 +474,8 @@ async function handle(name, p, session, req, res) {
       const cfg = await contextFor(session);
       const from = dateOr(p.from), to = dateOr(p.to || p.from);
       const dep = p.dep ? String(p.dep) : '';
-      const all = await physio.physioList(cfg, from, to, dep, 20000);
+      const pf = await ptf.apply(cfg, await physio.physioList(cfg, from, to, dep, 20000), p.pttype);
+      const all = pf.rows;
       const summary = physio.summarizePhysio(all);
       let rows = all;
       if (p.status === 'incomplete') rows = rows.filter((r) => !r._complete);
@@ -483,7 +488,7 @@ async function handle(name, p, session, req, res) {
           String(r.ptname || '').toLowerCase().includes(q) ||
           String(r.cid || '').includes(q));
       }
-      return { from, to, dep, fields: physio.META, summary, grandTotal: all.length, total: rows.length, rows: rows.slice(0, 3000) };
+      return { from, to, dep, pttype: pf.pttype, pttypes: pf.pttypes, fields: physio.META, summary, grandTotal: all.length, total: rows.length, rows: rows.slice(0, 3000) };
     }
 
     case 'save.physiomerge': {
@@ -524,7 +529,8 @@ async function handle(name, p, session, req, res) {
       const cfg = await contextFor(session);
       const mode = anc.MODES[p.mode] ? String(p.mode) : 'prenatal';
       const from = dateOr(p.from), to = dateOr(p.to || p.from);
-      const all = await anc.ancList(cfg, mode, from, to, 20000);
+      const pf = await ptf.apply(cfg, await anc.ancList(cfg, mode, from, to, 20000), p.pttype);
+      const all = pf.rows;
       const summary = anc.summarizeAnc(mode, all);
       let rows = all;
       if (p.status === 'incomplete') rows = rows.filter((r) => !r._complete);
@@ -537,7 +543,7 @@ async function handle(name, p, session, req, res) {
           String(r.ptname || '').toLowerCase().includes(q) ||
           String(r.cid || '').includes(q));
       }
-      return { mode, from, to, fields: anc.metaOf(mode), summary, grandTotal: all.length, total: rows.length, rows: rows.slice(0, 3000) };
+      return { mode, from, to, pttype: pf.pttype, pttypes: pf.pttypes, fields: anc.metaOf(mode), summary, grandTotal: all.length, total: rows.length, rows: rows.slice(0, 3000) };
     }
 
     case 'save.ancfield': {
@@ -572,7 +578,11 @@ async function handle(name, p, session, req, res) {
       });
       const pttypes = Object.values(ptMap).sort((a, b) => b.count - a.count || a.pttype.localeCompare(b.pttype));
       const pttype = String(p.pttype || '');
-      const all = pttype ? wardRows.filter((r) => (String(r.pttype || '').trim() || '__none__') === pttype) : wardRows;
+      const ptRows = pttype ? wardRows.filter((r) => (String(r.pttype || '').trim() || '__none__') === pttype) : wardRows;
+      // ค้นหาหัตถการ: ใครใช้หัตถการนี้บ้าง (ตัวเลือกนับจากผู้ป่วยตาม ward + สิทธิที่เลือก)
+      const proc = String(p.proc || '');
+      const pi = await ipd.procIndex(cfg, ptRows.map((r) => r.an));
+      const all = proc ? ptRows.filter((r) => pi.byAn[String(r.an)] && pi.byAn[String(r.an)].has(proc)) : ptRows;
       const summary = ipd.summarize(all);
       let rows = all;
       if (p.status === 'incomplete') rows = rows.filter((r) => !r._complete);
@@ -587,7 +597,7 @@ async function handle(name, p, session, req, res) {
           String(r.ptname || '').toLowerCase().includes(q) ||
           String(r.cid || '').includes(q));
       }
-      return { basis, from, to, ward, wards, pttype, pttypes, fields: ipd.META, summary, grandTotal: all.length, total: rows.length, rows: rows.slice(0, 3000) };
+      return { basis, from, to, ward, wards, pttype, pttypes, proc, procs: pi.options, fields: ipd.META, summary, grandTotal: all.length, total: rows.length, rows: rows.slice(0, 3000) };
     }
 
     case 'data.ipddetail': {
@@ -641,7 +651,8 @@ async function handle(name, p, session, req, res) {
       const cfg = await contextFor(session);
       const from = dateOr(p.from), to = dateOr(p.to || p.from);
       const dep = p.dep ? String(p.dep) : '';
-      const all = await dental.dentalList(cfg, from, to, dep, 20000);
+      const pf = await ptf.apply(cfg, await dental.dentalList(cfg, from, to, dep, 20000), p.pttype);
+      const all = pf.rows;
       const summary = dental.summarizeDental(all);
       let rows = all;
       if (p.status === 'incomplete') rows = rows.filter((r) => !r._complete);
@@ -654,7 +665,7 @@ async function handle(name, p, session, req, res) {
           String(r.ptname || '').toLowerCase().includes(q) ||
           String(r.cid || '').includes(q));
       }
-      return { from, to, dep, fields: dental.META, summary, grandTotal: all.length, total: rows.length, rows: rows.slice(0, 3000) };
+      return { from, to, dep, pttype: pf.pttype, pttypes: pf.pttypes, fields: dental.META, summary, grandTotal: all.length, total: rows.length, rows: rows.slice(0, 3000) };
     }
 
     case 'data.dentallookups': {

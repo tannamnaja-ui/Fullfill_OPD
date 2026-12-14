@@ -23,7 +23,9 @@
     ancData: null,
     ipdBasis: 'stay',
     ipdWard: '',
-    ipdPttype: '',
+    ipdProc: '',      // หัตถการ (icd9) ที่ค้นหา — แสดงเฉพาะผู้ป่วยที่ใช้หัตถการนี้
+    ptt: '',          // สิทธิที่เลือก (ใช้ร่วมทุกเมนู) '' = ทุกสิทธิ, '__none__' = ไม่ระบุสิทธิ
+    ptts: [],
     ipdMiss: '',
     ipdData: null
   };
@@ -106,6 +108,7 @@
       loadDepartments();
     });
     bindDepCombo();
+    bindPttCombo();
     $('#stSel').addEventListener('change', function () { state.status = this.value; refresh(); });
 
     var t = null;
@@ -160,7 +163,8 @@
     $('#pageIpd').classList.toggle('hidden', page !== 'ipd');
     $('#pageFee').classList.toggle('hidden', page !== 'fee');
     Object.keys(GPAGES).forEach(function (m) { $('#' + GPAGES[m]).classList.toggle('hidden', page !== m); });
-    $('#fgDep').classList.toggle('hidden', page === 'ipd' || page === 'er' || page === 'refer' || page === 'fee');   // ผู้ป่วยในใช้ตัวเลือก ward ในหน้าแทน
+    $('#fgDep').classList.toggle('hidden', page === 'ipd' || page === 'er' || page === 'refer' || page === 'fee');
+    $('#fgPtt').classList.toggle('hidden', page === 'ipd');   // ผู้ป่วยในมีตัวเลือกสิทธิในหน้า (ใช้ค่าเดียวกัน)   // ผู้ป่วยในใช้ตัวเลือก ward ในหน้าแทน
     // เข้าหน้าผู้ป่วยในครั้งแรก → แสดงทุกคนใน ward (ไม่กรองเฉพาะที่ยังไม่ครบ)
     if (page === 'ipd' && !state.ipdVisited) { state.ipdVisited = true; $('#stSel').value = ''; }
     // ห้องฉุกเฉิน: เข้าครั้งแรกแสดงทั้งหมดก่อน แล้วค่อยกดเลือกช่องที่ขาด
@@ -174,7 +178,7 @@
   }
 
   function params() {
-    return { from: state.from, to: state.to, dep: state.dep };
+    return { from: state.from, to: state.to, dep: state.dep, pttype: state.ptt };
   }
 
   /* ================= จุดบริการ (combobox ค้นหาได้) ================= */
@@ -250,6 +254,80 @@
     });
   }
 
+  /* ================= สิทธิ (pttype) — ใช้ร่วมทุกเมนู ================= */
+  function pttLabel(x) { return (x.pttype === '__none__' ? '' : x.pttype + ' · ') + x.name; }
+
+  /** รับตัวเลือกสิทธิจากผลของแต่ละเมนู (นับตามข้อมูลของเมนูนั้นก่อนกรองสิทธิ) */
+  function gotPtts(d) {
+    if (!d || !Array.isArray(d.pttypes)) return;
+    state.ptts = d.pttypes;
+    if (document.activeElement !== $('#pttSearch')) $('#pttSearch').value = pttText();
+    $('#fgPtt').classList.toggle('on', !!state.ptt);
+  }
+
+  function pttFound() {
+    return (state.ptts || []).filter(function (x) { return x.pttype === state.ptt; })[0];
+  }
+
+  function pttText() {
+    if (!state.ptt) return '';
+    var f = pttFound();
+    return f ? pttLabel(f) : (state.ptt === '__none__' ? '(ไม่ระบุสิทธิ)' : 'สิทธิ ' + state.ptt);
+  }
+
+  function setPtt(code) {
+    state.ptt = code || '';
+    state.ipdMiss = '';
+    $('#pttSearch').value = pttText();
+    $('#fgPtt').classList.toggle('on', !!state.ptt);
+  }
+
+  function renderPttList(filter) {
+    var dd = $('#pttDD');
+    var q = (filter || '').trim().toLowerCase();
+    var pts = state.ptts || [];
+    var total = pts.reduce(function (a, x) { return a + x.count; }, 0);
+    var list = [{ pttype: '', name: '— ทุกสิทธิ —', count: total }];
+    // สิทธิที่เลือกค้างไว้แต่เมนูนี้ไม่มีข้อมูล → แสดงเป็น 0
+    if (state.ptt && !pttFound()) list.push({ pttype: state.ptt, name: state.ptt === '__none__' ? '(ไม่ระบุสิทธิ)' : 'สิทธิ ' + state.ptt, count: 0, raw: true });
+    list = list.concat(pts);
+    if (q) list = list.filter(function (x) { return x.pttype && (x.pttype.toLowerCase().indexOf(q) >= 0 || String(x.name).toLowerCase().indexOf(q) >= 0); });
+    if (!list.length) { dd.innerHTML = '<div class="cb-empty">ไม่พบสิทธิ</div>'; dd.classList.add('show'); return; }
+    dd.innerHTML = list.map(function (x) {
+      return '<div class="cb-item' + (x.pttype === state.ptt ? ' sel' : '') + '" data-code="' + esc(x.pttype) + '">' +
+        '<span>' + esc(x.pttype && !x.raw ? pttLabel(x) : x.name) + '</span><span class="cc">' + UI.num(x.count) + '</span></div>';
+    }).join('');
+    dd.classList.add('show');
+    $$('#pttDD .cb-item').forEach(function (el) {
+      el.addEventListener('mousedown', function (ev) { ev.preventDefault(); pickPtt(el.dataset.code); });
+    });
+  }
+
+  function pickPtt(code) {
+    setPtt(code);
+    $('#pttDD').classList.remove('show');
+    $('#pttSearch').blur();
+    refresh();
+  }
+
+  function bindPttCombo() {
+    var inp = $('#pttSearch');
+    var dd = $('#pttDD');
+    inp.addEventListener('focus', function () { inp.select(); renderPttList(''); });
+    inp.addEventListener('input', function () { renderPttList(inp.value); });
+    inp.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { dd.classList.remove('show'); inp.blur(); }
+      else if (e.key === 'Enter') {
+        e.preventDefault();
+        var first = dd.querySelector('.cb-item');
+        if (first) pickPtt(first.dataset.code);
+      }
+    });
+    inp.addEventListener('blur', function () {
+      setTimeout(function () { dd.classList.remove('show'); inp.value = pttText(); }, 150);
+    });
+  }
+
   async function loadLookups() {
     try { state.lookups = await API.call('data.lookup', {}); } catch (e) { state.lookups = null; }
   }
@@ -273,6 +351,7 @@
       loading(t);
       try {
         var r = await API.call('data.dashboard', params());
+        gotPtts(r);
         renderDashboard(t, r);
       } catch (e) {
         if (guardExpiry(e)) return;
@@ -283,6 +362,7 @@
       loading(pp);
       try {
         var pd = await API.call('data.physiocheck', Object.assign(params(), { status: state.status, q: state.q }));
+        gotPtts(pd);
         renderPhysio(pp, pd);
       } catch (e) {
         if (guardExpiry(e)) return;
@@ -293,6 +373,7 @@
       loading(ap);
       try {
         var ad = await API.call('data.anccheck', Object.assign(params(), { mode: state.ancMode, status: state.status, q: state.q }));
+        gotPtts(ad);
         renderAnc(ap, ad);
       } catch (e) {
         if (guardExpiry(e)) return;
@@ -303,9 +384,10 @@
       loading(ip);
       try {
         var id = await API.call('data.ipdcheck', {
-          from: state.from, to: state.to, basis: state.ipdBasis, ward: state.ipdWard, pttype: state.ipdPttype || '',
+          from: state.from, to: state.to, basis: state.ipdBasis, ward: state.ipdWard, pttype: state.ptt || '', proc: state.ipdProc || '',
           miss: state.ipdMiss, status: state.status, q: state.q
         });
+        gotPtts(id);
         renderIpd(ip, id);
       } catch (e) {
         if (guardExpiry(e)) return;
@@ -321,6 +403,7 @@
       try {
         if (!state.dentalLk) { try { state.dentalLk = (await API.call('data.dentallookups', {})).lookups; } catch (e2) { state.dentalLk = {}; } }
         var dd2 = await API.call('data.dentalcheck', Object.assign(params(), { status: state.status, q: state.q }));
+        gotPtts(dd2);
         renderDental(dt, dd2);
       } catch (e) {
         if (guardExpiry(e)) return;
@@ -331,6 +414,7 @@
       loading(c);
       try {
         var d = await API.call('data.checklist', Object.assign(params(), { status: state.status, q: state.q }));
+        gotPtts(d);
         state.checkFields = d.fields;
         renderCheck(c, d);
       } catch (e) {
@@ -490,6 +574,7 @@
     loading(root);
     try {
       var d = await API.call('data.gcheck', Object.assign(params(), { mod: mod, mode: st.mode, miss: st.miss, status: state.status, q: state.q }));
+      gotPtts(d);
       st.data = d; st.mode = d.mode || '';
       renderG(root, mod, d);
     } catch (e) {
@@ -564,7 +649,8 @@
     var root = $('#pageFee');
     loading(root);
     try {
-      var d = await API.call('data.fee', { from: state.from, to: state.to, dep: state.fee.dep, type: state.fee.type, q: state.q, detail: state.fee.detail ? 1 : 0, byRoom: state.fee.byRoom ? 1 : 0 });
+      var d = await API.call('data.fee', { from: state.from, to: state.to, dep: state.fee.dep, type: state.fee.type, q: state.q, detail: state.fee.detail ? 1 : 0, byRoom: state.fee.byRoom ? 1 : 0, pttype: state.ptt });
+      gotPtts(d);
       // ห้อง/รายการที่เลือกไว้ไม่มีในช่วงวันที่ใหม่ → กลับไปดูทั้งหมด
       if (state.fee.dep && !d.rooms.some(function (r) { return r.depcode === state.fee.dep; })) { state.fee.dep = ''; state.fee.type = ''; return loadFee(); }
       if (state.fee.type && !d.types.some(function (t) { return t.type_id === state.fee.type; })) { state.fee.type = ''; return loadFee(); }
@@ -2019,6 +2105,61 @@
     return (d.fields || []).filter(function (f) { return basis !== 'stay' || !IPD_DCH_KEYS[f.key]; });
   }
 
+  /* ---- ค้นหาหัตถการ: ใครใช้หัตถการนี้บ้าง (dropdown realtime) ---- */
+  function ipdProcLabel(x) { return (x.icd9 === '__none__' ? '' : x.icd9 + ' · ') + (x.name || ''); }
+
+  function ipdProcText(d) {
+    if (!state.ipdProc) return '';
+    var f = (d.procs || []).filter(function (x) { return x.icd9 === state.ipdProc; })[0];
+    return f ? ipdProcLabel(f) : state.ipdProc;
+  }
+
+  function bindIpdProc(d) {
+    var inp = $('#ipdProc');
+    var dd = $('#ipdProcDD');
+    var procs = d.procs || [];
+    var pick = function (code) {
+      state.ipdProc = code || '';
+      state.ipdMiss = '';
+      dd.classList.remove('show');
+      inp.blur();
+      refresh();
+    };
+    var render = function (filter) {
+      var q = (filter || '').trim().toLowerCase().replace('.', '');
+      var list = procs.filter(function (x) {
+        if (!q) return true;
+        return x.icd9.toLowerCase().indexOf(q) >= 0 || String(x.name || '').toLowerCase().indexOf(q) >= 0;
+      });
+      var head = q ? [] : [{ icd9: '', all: true }];
+      list = head.concat(list.slice(0, 200));
+      if (!list.length) { dd.innerHTML = '<div class="cb-empty">ไม่พบหัตถการนี้ในผู้ป่วยกลุ่มที่เลือก</div>'; dd.classList.add('show'); return; }
+      dd.innerHTML = list.map(function (x) {
+        if (x.all) return '<div class="cb-item" data-code=""><span>— ทุกหัตถการ (ไม่กรอง) —</span><span class="cc">' + UI.num(procs.length) + ' รายการ</span></div>';
+        return '<div class="cb-item' + (x.icd9 === state.ipdProc ? ' sel' : '') + '" data-code="' + esc(x.icd9) + '" title="' + UI.num(x.n) + ' ครั้ง">' +
+          '<span>' + esc(ipdProcLabel(x)) + '</span><span class="cc">' + UI.num(x.count) + ' คน</span></div>';
+      }).join('');
+      dd.classList.add('show');
+      $$('#ipdProcDD .cb-item').forEach(function (el) {
+        el.addEventListener('mousedown', function (ev) { ev.preventDefault(); pick(el.dataset.code); });
+      });
+    };
+    inp.addEventListener('focus', function () { inp.select(); render(''); });
+    inp.addEventListener('input', function () { render(inp.value); });
+    inp.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { dd.classList.remove('show'); inp.blur(); }
+      else if (e.key === 'Enter') {
+        e.preventDefault();
+        var items = dd.querySelectorAll('.cb-item');
+        var first = inp.value.trim() ? items[0] : items[1] || items[0];
+        if (first) pick(first.dataset.code);
+      }
+    });
+    inp.addEventListener('blur', function () {
+      setTimeout(function () { dd.classList.remove('show'); inp.value = ipdProcText(d); }, 150);
+    });
+  }
+
   function renderIpd(root, d) {
     state.ipdData = d;
     var fields = ipdVisibleFields(d);
@@ -2050,7 +2191,7 @@
     // ตัวเลือกสิทธิ (group by pttype ตามมุมมอง + ward ที่เลือก)
     var pts = d.pttypes || [];
     var pTotal = pts.reduce(function (a, x) { return a + x.count; }, 0);
-    var selPt = state.ipdPttype || '';
+    var selPt = state.ptt || '';
     var hasPt = !selPt || pts.some(function (x) { return x.pttype === selPt; });
     var popt = '<option value="">— ทุกสิทธิ (' + UI.num(pTotal) + ') —</option>' +
       (hasPt ? '' : '<option value="' + esc(selPt) + '" selected>สิทธิ ' + esc(selPt) + ' (0)</option>') +
@@ -2062,7 +2203,10 @@
     html += '<div class="card">' +
       '<div class="ipd-bar">' +
       '<select class="select" id="ipdWard" title="เลือก ward">' + wopt + '</select>' +
-      '<select class="select" id="ipdPttype" title="เลือกสิทธิ (pttype)" style="max-width:320px">' + popt + '</select>' + seg +
+      '<select class="select" id="ipdPttype" title="เลือกสิทธิ (pttype)" style="max-width:320px">' + popt + '</select>' +
+      '<div class="cb-wrap ipd-proc' + (state.ipdProc ? ' on' : '') + '" title="ค้นหาหัตถการ (ICD-9) ว่ามีผู้ป่วยคนไหนใช้บ้าง">' +
+      '<input class="input" type="text" id="ipdProc" placeholder="🔍 ค้นหาหัตถการ (ICD-9) — ใครใช้บ้าง" autocomplete="off" value="' + esc(ipdProcText(d)) + '">' +
+      '<div class="cb-dd" id="ipdProcDD"></div></div>' + seg +
       '<span class="small muted">' + (basis === 'stay' ? 'มุมมองนี้ไม่ใช้ช่วงวันที่ — แสดงทุกคนที่ยังไม่จำหน่าย'
         : 'ใช้ช่วงวันที่ด้านบน (' + esc(UI.thaiDate(d.from)) + ' – ' + esc(UI.thaiDate(d.to)) + ')') + '</span></div>';
 
@@ -2110,7 +2254,8 @@
       b.addEventListener('click', function () { state.ipdBasis = b.dataset.basis; state.ipdMiss = ''; refresh(); });
     });
     $('#ipdWard').addEventListener('change', function () { state.ipdWard = this.value; state.ipdMiss = ''; refresh(); });
-    $('#ipdPttype').addEventListener('change', function () { state.ipdPttype = this.value; state.ipdMiss = ''; refresh(); });
+    $('#ipdPttype').addEventListener('change', function () { setPtt(this.value); state.ipdMiss = ''; refresh(); });
+    bindIpdProc(d);
     $$('#pageIpd .imiss').forEach(function (c) {
       c.addEventListener('click', function () { state.ipdMiss = (state.ipdMiss === c.dataset.key) ? '' : c.dataset.key; refresh(); });
     });

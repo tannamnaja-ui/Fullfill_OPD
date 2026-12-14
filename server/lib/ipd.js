@@ -505,7 +505,33 @@ async function searchIcd9(cfg, term) {
   return rows.map((r) => ({ code: r.code, name: r.name }));
 }
 
+/**
+ * หัตถการ (iptoprt) ของผู้ป่วยกลุ่มที่ระบุ → { byAn: { an: Set(icd9) }, options: [{ icd9, name, count(คน), n(ครั้ง) }] }
+ * ใช้กับช่องค้นหา "ใครใช้หัตถการนี้บ้าง" ในหน้าผู้ป่วยใน
+ */
+async function procIndex(cfg, ans) {
+  const byAn = {};
+  const opt = {};
+  const list = Array.from(new Set((ans || []).map(String).filter(Boolean)));
+  for (let i = 0; i < list.length; i += 800) {
+    const part = list.slice(i, i + 800);
+    const rows = await db.query(cfg,
+      'SELECT o.an, o.icd9, MAX(c.name) AS icd9_name, COUNT(*) AS n FROM iptoprt o LEFT JOIN icd9cm1 c ON c.code = o.icd9' +
+      ' WHERE o.an IN (' + part.map(() => '?').join(',') + ') GROUP BY o.an, o.icd9', part);
+    rows.forEach((r) => {
+      const code = String(r.icd9 == null ? '' : r.icd9).trim() || '__none__';
+      (byAn[String(r.an)] = byAn[String(r.an)] || new Set()).add(code);
+      if (!opt[code]) opt[code] = { icd9: code, name: code === '__none__' ? '(ไม่มีรหัส ICD-9)' : (r.icd9_name || ''), count: 0, n: 0 };
+      opt[code].count++;
+      opt[code].n += Number(r.n) || 0;
+    });
+  }
+  const options = Object.values(opt).sort((a, b) => b.count - a.count || a.icd9.localeCompare(b.icd9));
+  return { byAn, options };
+}
+
 module.exports = {
+  procIndex,
   BASIS, META, ipdList, getRow, wards, summarize, detail, saveField,
   addDiag, updateDiag, deleteDiag, addProc, updateProc, deleteProc, searchIcd9
 };

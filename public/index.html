@@ -131,6 +131,11 @@
   /* ---------- ผู้ป่วยใน ---------- */
   .ipd-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--line); }
   .ipd-bar .select { width: auto; min-width: 220px; max-width: 320px; padding-top: 7px; padding-bottom: 7px; font-size: 13px; }
+  .ipd-bar .ipd-proc { flex: 0 1 420px; min-width: 260px; }
+  .ipd-bar .ipd-proc .input { padding-top: 7px; padding-bottom: 7px; font-size: 13px; }
+  .ipd-bar .ipd-proc.on .input { border-color: #7c5cd6; background: #f6f2ff; font-weight: 600; }
+  .ipd-proc .cb-dd { max-height: 380px; min-width: 420px; }
+  .ipd-proc .cb-item.sel { background: #efe9ff; }
   .ipd-miss { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 18px; border-bottom: 1px solid var(--line); }
   .ipd-miss .chip { cursor: pointer; border: 1px solid transparent; }
   .ipd-miss .chip.on { border-color: #b04a63; background: #fff; }
@@ -224,6 +229,8 @@
   tr.fee-type.on > td { background: #efe7fd; font-weight:600; }
   .fee-meter { height:8px; border-radius:99px; background: var(--violet-100, #f1ebfc); overflow:hidden; min-width:90px; }
   .fee-meter > i { display:block; height:100%; background: linear-gradient(90deg, var(--violet-300, #b89cf0), var(--violet-500, #9474dc)); border-radius:99px; }
+  #fgPtt.on .input{border-color:#7c5cd6;background:#f6f2ff;font-weight:600}
+  #pttDD .cb-item.sel{background:#efe9ff}
 </style>
 </head>
 <body>
@@ -318,6 +325,13 @@
             <input class="input" type="text" id="depSearch" placeholder="— ทุกจุดบริการ —" autocomplete="off">
             <input type="hidden" id="depSel" value="">
             <div class="cb-dd" id="depDD"></div>
+          </div>
+        </div>
+        <div class="fg grow" id="fgPtt">
+          <label for="pttSearch">สิทธิการรักษา</label>
+          <div class="cb-wrap">
+            <input class="input" type="text" id="pttSearch" placeholder="— ทุกสิทธิ —" autocomplete="off">
+            <div class="cb-dd" id="pttDD"></div>
           </div>
         </div>
         <div class="fg" id="fgStatus">
